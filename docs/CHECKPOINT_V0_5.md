@@ -9,7 +9,9 @@ The release target is reproducible, byte-exact KV checkpoint restore with reuse 
 - [x] Add a pinned llama.cpp adapter path and replay deterministic continuation across processes.
 - [x] Compare bytes and restore latency with v0.4.5 QATC, rsync and fixed blocks on cold and warm cases across two model families and both native dtypes. Record peak RSS where measured.
 - [x] Interrupt real loopback TCP transfers and verify that QATQ reuses completed blocks on retry.
-- [ ] Extend the benchmark to interrupted baseline transports, independent hosts and additional link conditions.
+- [x] Compare interrupted transfers against full QATC, compressed rsync and fixed blocks across six paced configurations.
+- [x] Restore a macOS checkpoint over TCP on a Linux Arm64 VM and verify its replay.
+- [ ] Measure performance across separate physical hosts and a production network.
 - [x] Measure a separate exact XOR residual size experiment. Keep it outside the shipped format until an end-to-end latency and resource benefit is established.
 - [x] Run local formatting, focused and full tests, fixture and benchmark gates, fuzz target build, 85.74% line coverage, package verification and dependency audit.
 - [x] Review the implementation and confirm the Rust, coverage, supply-chain, independent Oracle and release-plan checks on [draft PR #56](https://github.com/kabudu/qatq/pull/56).
@@ -85,6 +87,13 @@ loopback HTTP. The optional paced comparison relays the rsync sender's bytes
 at a controlled rate. It models a bandwidth cap with negligible link latency.
 
 ## Candidate evidence
+
+In a follow-up release validation, 90 interrupted restores across six local
+paced configurations reproduced the source bytes and the 16 continuation
+tokens. QATQ sent 74 to 79% fewer sender bytes than full QATC, and 27 to 38%
+fewer than compressed rsync using the original base on retry. Compressed
+rsync reached the first resumed token sooner in four configurations. These
+are local paced trials with different rates across cases.
 
 The [machine-readable results](../validation/checkpoint-v0.5.0/results.json)
 cover Qwen2.5 0.5B and Phi-4 Mini with f16 and bf16 KV. All 140 local restore

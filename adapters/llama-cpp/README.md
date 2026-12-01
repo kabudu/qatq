@@ -70,25 +70,67 @@ c++ -O2 -std=c++17 -I"$LLAMA_SRC/include" -I"$LLAMA_SRC/ggml/include" \
   -Wl,-rpath,"$LLAMA_BUILD/bin" -lllama -o checkpoint-replay
 ```
 
-Save the prompt prefix in one process and record its uninterrupted continuation.
-Restore the checkpoint with QATQ, then start a second process with the same
-prompt and compare its continuation. Use only a locally generated or
-authenticated-and-verified sequence file as native replay input.
+### Interrupt and resume a transfer
+
+From the repository root, set `MODEL` to an absolute path to a compatible
+GGUF model, build `checkpoint-replay` as above, and put `qatq` on your PATH.
+This demo stages half the requested blocks locally, then lets `pull` encounter
+the first missing block. The retry asks for the remaining blocks and checks
+the restored bytes and continuation tokens.
 
 ```sh
-umask 077
-./checkpoint-replay save "$MODEL" bf16 prompt.txt source.state > original.tokens
-MODEL_SHA=$(shasum -a 256 "$MODEL" | cut -d ' ' -f 1)
-python3 adapters/llama-cpp/checkpoint_layout.py source.state \
-  --model-sha256 "$MODEL_SHA" > layout.json
-jq .identity layout.json > identity.json
-DIGEST=$(qatq checkpoint pack layout.json source.state sender-store manifest.json)
-qatq checkpoint recover manifest.json "$DIGEST" identity.json \
-  sender-store receiver-store restored.state
-cmp source.state restored.state
-./checkpoint-replay load "$MODEL" bf16 prompt.txt restored.state > restored.tokens
-cmp original.tokens restored.tokens
+(
+    set -eu
+    umask 077
+    root=$PWD
+    demo=$(mktemp -d)
+    cd "$demo"
+
+    printf '%s\n' 'The observatory records the temperature, wind and humidity.' > prompt.txt
+    "$root/checkpoint-replay" save "$MODEL" bf16 prompt.txt source.state > original.tokens
+    model_sha=$(shasum -a 256 "$MODEL" | cut -d ' ' -f 1)
+    python3 "$root/adapters/llama-cpp/checkpoint_layout.py" source.state \
+        --model-sha256 "$model_sha" > layout.json
+    python3 -c 'import json; print(json.dumps(json.load(open("layout.json"))["identity"]))' \
+        > identity.json
+    digest=$(qatq checkpoint pack layout.json source.state sender-store manifest.json)
+
+    qatq checkpoint missing manifest.json "$digest" identity.json receiver-store > wanted
+    total=$(wc -l < wanted | tr -d ' ')
+    test "$total" -gt 1
+    half=$((total / 2))
+    head -n "$half" wanted > first-batch
+    mkdir incoming
+    while IFS= read -r block; do
+        cp "sender-store/$block" incoming/
+    done < first-batch
+
+    if qatq checkpoint pull manifest.json "$digest" identity.json incoming receiver-store \
+        2> interrupted.log; then
+        echo "The partial transfer should have stopped at a missing block" >&2
+        exit 1
+    fi
+    qatq checkpoint missing manifest.json "$digest" identity.json receiver-store > retry
+    remaining=$(wc -l < retry | tr -d ' ')
+    reused=$((total - remaining))
+    test "$reused" -eq "$half"
+    printf 'Retry reused %s verified blocks and requested %s remaining blocks.\n' \
+        "$reused" "$remaining"
+
+    while IFS= read -r block; do
+        cp "sender-store/$block" incoming/
+    done < retry
+    qatq checkpoint recover manifest.json "$digest" identity.json \
+        incoming receiver-store restored.state
+    cmp source.state restored.state
+    "$root/checkpoint-replay" load "$MODEL" bf16 prompt.txt restored.state > restored.tokens
+    cmp original.tokens restored.tokens
+    printf 'Checkpoint bytes and continuation tokens match. Demo files are in %s\n' "$demo"
+)
 ```
+
+The demo uses locally generated sequence files. Replay a received native state
+only after authenticating the manifest and verifying the restored bytes.
 
 On independent machines, provision the receiver's identity and target manifest
 digest through your trusted control plane. A previously verified compatible
