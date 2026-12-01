@@ -4,6 +4,10 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+### Added
+
+- Added an opt-in checkpoint workflow for independently verified tensor blocks, selective reads, and resumable imports with exact byte restoration.
+
 ## 0.4.5 - 2026-11-24
 
 ### Changed

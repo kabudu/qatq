@@ -1,0 +1,1313 @@
+{
+  "bench_version": 1,
+  "host": "Apple M4, CPU inference",
+  "qatc_baseline": "v0.4.5 (3822d09)",
+  "llama_cpp": "7992aa7c8e21ea2eb7a5e4802da56eec7b376036",
+  "dimensions": {
+    "block_tokens": 32,
+    "continuation_tokens": 16,
+    "local_repeats": 5,
+    "paced_repeats": 1
+  },
+  "cases": {
+    "qwen-f16": {
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "dtype": "f16",
+      "raw_bytes": 2953564,
+      "runs": 5,
+      "samples": {
+        "checkpoint-cold": [
+          {
+            "payload_bytes": 2544033,
+            "restore_ns": 114158792,
+            "time_to_resumed_token_ns": 813348833,
+            "transfer_process_peak_rss_bytes": 3112960
+          },
+          {
+            "payload_bytes": 2544033,
+            "restore_ns": 117463125,
+            "time_to_resumed_token_ns": 525783542,
+            "transfer_process_peak_rss_bytes": 3063808
+          },
+          {
+            "payload_bytes": 2544033,
+            "restore_ns": 96527542,
+            "time_to_resumed_token_ns": 454822250,
+            "transfer_process_peak_rss_bytes": 3080192
+          },
+          {
+            "payload_bytes": 2544033,
+            "restore_ns": 92322416,
+            "time_to_resumed_token_ns": 388834666,
+            "transfer_process_peak_rss_bytes": 3063808
+          },
+          {
+            "payload_bytes": 2544033,
+            "restore_ns": 71975792,
+            "time_to_resumed_token_ns": 354405459,
+            "transfer_process_peak_rss_bytes": 3063808
+          }
+        ],
+        "checkpoint-warm": [
+          {
+            "payload_bytes": 577271,
+            "restore_ns": 48929791,
+            "time_to_resumed_token_ns": 475269499,
+            "transfer_process_peak_rss_bytes": 3096576
+          },
+          {
+            "payload_bytes": 577271,
+            "restore_ns": 90976250,
+            "time_to_resumed_token_ns": 786234750,
+            "transfer_process_peak_rss_bytes": 3112960
+          },
+          {
+            "payload_bytes": 577271,
+            "restore_ns": 42776042,
+            "time_to_resumed_token_ns": 357553750,
+            "transfer_process_peak_rss_bytes": 3063808
+          },
+          {
+            "payload_bytes": 577271,
+            "restore_ns": 51463291,
+            "time_to_resumed_token_ns": 394134999,
+            "transfer_process_peak_rss_bytes": 3063808
+          },
+          {
+            "payload_bytes": 577271,
+            "restore_ns": 49607917,
+            "time_to_resumed_token_ns": 492579125,
+            "transfer_process_peak_rss_bytes": 3080192
+          }
+        ],
+        "qatc-full": [
+          {
+            "payload_bytes": 2411053,
+            "restore_ns": 19330750,
+            "time_to_resumed_token_ns": 486324875,
+            "transfer_process_peak_rss_bytes": 4521984
+          },
+          {
+            "payload_bytes": 2411053,
+            "restore_ns": 31674541,
+            "time_to_resumed_token_ns": 485792332,
+            "transfer_process_peak_rss_bytes": 4079616
+          },
+          {
+            "payload_bytes": 2411053,
+            "restore_ns": 17203208,
+            "time_to_resumed_token_ns": 333185125,
+            "transfer_process_peak_rss_bytes": 4521984
+          },
+          {
+            "payload_bytes": 2411053,
+            "restore_ns": 14090375,
+            "time_to_resumed_token_ns": 325224458,
+            "transfer_process_peak_rss_bytes": 4259840
+          },
+          {
+            "payload_bytes": 2411053,
+            "restore_ns": 15630292,
+            "time_to_resumed_token_ns": 351929750,
+            "transfer_process_peak_rss_bytes": 4259840
+          }
+        ],
+        "rsync-cold": [
+          {
+            "payload_bytes": 2954071,
+            "restore_ns": 23952209,
+            "time_to_resumed_token_ns": 521398375,
+            "transfer_process_peak_rss_bytes": 11173888
+          },
+          {
+            "payload_bytes": 2954071,
+            "restore_ns": 30308625,
+            "time_to_resumed_token_ns": 340172042,
+            "transfer_process_peak_rss_bytes": 11141120
+          },
+          {
+            "payload_bytes": 2954071,
+            "restore_ns": 30761541,
+            "time_to_resumed_token_ns": 572961333,
+            "transfer_process_peak_rss_bytes": 11141120
+          },
+          {
+            "payload_bytes": 2954071,
+            "restore_ns": 24772292,
+            "time_to_resumed_token_ns": 325402959,
+            "transfer_process_peak_rss_bytes": 11141120
+          },
+          {
+            "payload_bytes": 2954071,
+            "restore_ns": 26004042,
+            "time_to_resumed_token_ns": 333632334,
+            "transfer_process_peak_rss_bytes": 11157504
+          }
+        ],
+        "rsync-warm": [
+          {
+            "payload_bytes": 687659,
+            "restore_ns": 86901958,
+            "time_to_resumed_token_ns": 584199541,
+            "transfer_process_peak_rss_bytes": 12697600
+          },
+          {
+            "payload_bytes": 687659,
+            "restore_ns": 33063666,
+            "time_to_resumed_token_ns": 339557041,
+            "transfer_process_peak_rss_bytes": 12681216
+          },
+          {
+            "payload_bytes": 687659,
+            "restore_ns": 73517042,
+            "time_to_resumed_token_ns": 438029584,
+            "transfer_process_peak_rss_bytes": 12681216
+          },
+          {
+            "payload_bytes": 687659,
+            "restore_ns": 43013125,
+            "time_to_resumed_token_ns": 577922875,
+            "transfer_process_peak_rss_bytes": 12681216
+          },
+          {
+            "payload_bytes": 687659,
+            "restore_ns": 36845500,
+            "time_to_resumed_token_ns": 397157042,
+            "transfer_process_peak_rss_bytes": 12713984
+          }
+        ],
+        "fixed-cold": [
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 2024167,
+            "time_to_resumed_token_ns": 447838667,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 2160834,
+            "time_to_resumed_token_ns": 305917417,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 2573333,
+            "time_to_resumed_token_ns": 372740874,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 2555125,
+            "time_to_resumed_token_ns": 518576125,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 2975917,
+            "time_to_resumed_token_ns": 327145958,
+            "transfer_process_peak_rss_bytes": null
+          }
+        ],
+        "fixed-warm": [
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 5469333,
+            "time_to_resumed_token_ns": 704796250,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 3291416,
+            "time_to_resumed_token_ns": 342446374,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 4212292,
+            "time_to_resumed_token_ns": 360784292,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 4187042,
+            "time_to_resumed_token_ns": 373959500,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 3483125,
+            "time_to_resumed_token_ns": 318339833,
+            "transfer_process_peak_rss_bytes": null
+          }
+        ]
+      },
+      "summary": {
+        "checkpoint-cold": {
+          "payload_bytes": 2544033,
+          "median_restore_ns": 96527542,
+          "median_time_to_resumed_token_ns": 454822250,
+          "p95_time_to_resumed_token_ns": 813348833,
+          "max_measured_transfer_process_rss_bytes": 3112960
+        },
+        "checkpoint-warm": {
+          "payload_bytes": 577271,
+          "median_restore_ns": 49607917,
+          "median_time_to_resumed_token_ns": 475269499,
+          "p95_time_to_resumed_token_ns": 786234750,
+          "max_measured_transfer_process_rss_bytes": 3112960
+        },
+        "qatc-full": {
+          "payload_bytes": 2411053,
+          "median_restore_ns": 17203208,
+          "median_time_to_resumed_token_ns": 351929750,
+          "p95_time_to_resumed_token_ns": 486324875,
+          "max_measured_transfer_process_rss_bytes": 4521984
+        },
+        "rsync-cold": {
+          "payload_bytes": 2954071,
+          "median_restore_ns": 26004042,
+          "median_time_to_resumed_token_ns": 340172042,
+          "p95_time_to_resumed_token_ns": 572961333,
+          "max_measured_transfer_process_rss_bytes": 11173888
+        },
+        "rsync-warm": {
+          "payload_bytes": 687659,
+          "median_restore_ns": 43013125,
+          "median_time_to_resumed_token_ns": 438029584,
+          "p95_time_to_resumed_token_ns": 584199541,
+          "max_measured_transfer_process_rss_bytes": 12713984
+        },
+        "fixed-cold": {
+          "payload_bytes": 2955036,
+          "median_restore_ns": 2555125,
+          "median_time_to_resumed_token_ns": 372740874,
+          "p95_time_to_resumed_token_ns": 518576125,
+          "max_measured_transfer_process_rss_bytes": null
+        },
+        "fixed-warm": {
+          "payload_bytes": 2955036,
+          "median_restore_ns": 4187042,
+          "median_time_to_resumed_token_ns": 360784292,
+          "p95_time_to_resumed_token_ns": 704796250,
+          "max_measured_transfer_process_rss_bytes": null
+        }
+      },
+      "xor": {
+        "candidates": 370,
+        "wins_after_base_digest": 364,
+        "regular_bytes": 2411651,
+        "hybrid_bytes": 2027593
+      },
+      "interrupted": {
+        "verified_before_retry": 193,
+        "resumed_objects": 193,
+        "payload_bytes": 2473471,
+        "manifest_bytes": 72378,
+        "restore_ns": 532200750,
+        "time_to_resumed_token_ns": 898870417
+      },
+      "paced_1024_kib_per_second": {
+        "checkpoint-warm": {
+          "wire_bytes": 591962,
+          "restore_ns": 769862666,
+          "time_to_resumed_token_ns": 1029536416,
+          "transfer_process_peak_rss_bytes": 3047424
+        },
+        "qatc-full": {
+          "wire_bytes": 2411504,
+          "restore_ns": 2390161125,
+          "time_to_resumed_token_ns": 2657644208,
+          "transfer_process_peak_rss_bytes": 3981312
+        },
+        "rsync-warm": {
+          "wire_bytes": 687683,
+          "restore_ns": 723207750,
+          "time_to_resumed_token_ns": 996913875,
+          "transfer_process_peak_rss_bytes": 18464768
+        },
+        "rsync-warm-z": {
+          "wire_bytes": 629534,
+          "restore_ns": 671979875,
+          "time_to_resumed_token_ns": 959530333,
+          "transfer_process_peak_rss_bytes": 18071552
+        }
+      }
+    },
+    "qwen-bf16": {
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "dtype": "bf16",
+      "raw_bytes": 2953564,
+      "runs": 5,
+      "samples": {
+        "checkpoint-cold": [
+          {
+            "payload_bytes": 2036505,
+            "restore_ns": 85488500,
+            "time_to_resumed_token_ns": 467453166,
+            "transfer_process_peak_rss_bytes": 3047424
+          },
+          {
+            "payload_bytes": 2036505,
+            "restore_ns": 71441042,
+            "time_to_resumed_token_ns": 342369708,
+            "transfer_process_peak_rss_bytes": 3047424
+          },
+          {
+            "payload_bytes": 2036505,
+            "restore_ns": 71568750,
+            "time_to_resumed_token_ns": 332802083,
+            "transfer_process_peak_rss_bytes": 3063808
+          },
+          {
+            "payload_bytes": 2036505,
+            "restore_ns": 71534375,
+            "time_to_resumed_token_ns": 372979125,
+            "transfer_process_peak_rss_bytes": 3063808
+          },
+          {
+            "payload_bytes": 2036505,
+            "restore_ns": 68946750,
+            "time_to_resumed_token_ns": 356395667,
+            "transfer_process_peak_rss_bytes": 3096576
+          }
+        ],
+        "checkpoint-warm": [
+          {
+            "payload_bytes": 477161,
+            "restore_ns": 51604417,
+            "time_to_resumed_token_ns": 392047042,
+            "transfer_process_peak_rss_bytes": 3047424
+          },
+          {
+            "payload_bytes": 477161,
+            "restore_ns": 47063292,
+            "time_to_resumed_token_ns": 574325375,
+            "transfer_process_peak_rss_bytes": 3063808
+          },
+          {
+            "payload_bytes": 477161,
+            "restore_ns": 37065209,
+            "time_to_resumed_token_ns": 298746918,
+            "transfer_process_peak_rss_bytes": 3063808
+          },
+          {
+            "payload_bytes": 477161,
+            "restore_ns": 38494166,
+            "time_to_resumed_token_ns": 332232999,
+            "transfer_process_peak_rss_bytes": 3063808
+          },
+          {
+            "payload_bytes": 477161,
+            "restore_ns": 41303333,
+            "time_to_resumed_token_ns": 325825958,
+            "transfer_process_peak_rss_bytes": 3063808
+          }
+        ],
+        "qatc-full": [
+          {
+            "payload_bytes": 1869667,
+            "restore_ns": 17982709,
+            "time_to_resumed_token_ns": 412138292,
+            "transfer_process_peak_rss_bytes": 3932160
+          },
+          {
+            "payload_bytes": 1869667,
+            "restore_ns": 22120166,
+            "time_to_resumed_token_ns": 478545916,
+            "transfer_process_peak_rss_bytes": 3653632
+          },
+          {
+            "payload_bytes": 1869667,
+            "restore_ns": 14344250,
+            "time_to_resumed_token_ns": 292616292,
+            "transfer_process_peak_rss_bytes": 3653632
+          },
+          {
+            "payload_bytes": 1869667,
+            "restore_ns": 13871500,
+            "time_to_resumed_token_ns": 308111500,
+            "transfer_process_peak_rss_bytes": 3653632
+          },
+          {
+            "payload_bytes": 1869667,
+            "restore_ns": 14056709,
+            "time_to_resumed_token_ns": 302412209,
+            "transfer_process_peak_rss_bytes": 3653632
+          }
+        ],
+        "rsync-cold": [
+          {
+            "payload_bytes": 2954072,
+            "restore_ns": 27530166,
+            "time_to_resumed_token_ns": 436964291,
+            "transfer_process_peak_rss_bytes": 11173888
+          },
+          {
+            "payload_bytes": 2954072,
+            "restore_ns": 33133291,
+            "time_to_resumed_token_ns": 440469832,
+            "transfer_process_peak_rss_bytes": 11141120
+          },
+          {
+            "payload_bytes": 2954072,
+            "restore_ns": 16351834,
+            "time_to_resumed_token_ns": 301663792,
+            "transfer_process_peak_rss_bytes": 11141120
+          },
+          {
+            "payload_bytes": 2954072,
+            "restore_ns": 15609625,
+            "time_to_resumed_token_ns": 291280459,
+            "transfer_process_peak_rss_bytes": 11141120
+          },
+          {
+            "payload_bytes": 2954072,
+            "restore_ns": 18839417,
+            "time_to_resumed_token_ns": 301904875,
+            "transfer_process_peak_rss_bytes": 11141120
+          }
+        ],
+        "rsync-warm": [
+          {
+            "payload_bytes": 687660,
+            "restore_ns": 46580167,
+            "time_to_resumed_token_ns": 407666125,
+            "transfer_process_peak_rss_bytes": 12730368
+          },
+          {
+            "payload_bytes": 687660,
+            "restore_ns": 55792459,
+            "time_to_resumed_token_ns": 550769334,
+            "transfer_process_peak_rss_bytes": 12681216
+          },
+          {
+            "payload_bytes": 687660,
+            "restore_ns": 37743125,
+            "time_to_resumed_token_ns": 348060416,
+            "transfer_process_peak_rss_bytes": 12681216
+          },
+          {
+            "payload_bytes": 687660,
+            "restore_ns": 31078583,
+            "time_to_resumed_token_ns": 304592458,
+            "transfer_process_peak_rss_bytes": 12681216
+          },
+          {
+            "payload_bytes": 687660,
+            "restore_ns": 37546458,
+            "time_to_resumed_token_ns": 336752500,
+            "transfer_process_peak_rss_bytes": 12730368
+          }
+        ],
+        "fixed-cold": [
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 2260125,
+            "time_to_resumed_token_ns": 343342250,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 2056875,
+            "time_to_resumed_token_ns": 350911417,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 2217750,
+            "time_to_resumed_token_ns": 310405916,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 2088459,
+            "time_to_resumed_token_ns": 291385043,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 2131791,
+            "time_to_resumed_token_ns": 296661791,
+            "transfer_process_peak_rss_bytes": null
+          }
+        ],
+        "fixed-warm": [
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 3912042,
+            "time_to_resumed_token_ns": 328135626,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 3525792,
+            "time_to_resumed_token_ns": 315956917,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 3542917,
+            "time_to_resumed_token_ns": 282173125,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 3464750,
+            "time_to_resumed_token_ns": 298267625,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 2955036,
+            "restore_ns": 3390833,
+            "time_to_resumed_token_ns": 293852083,
+            "transfer_process_peak_rss_bytes": null
+          }
+        ]
+      },
+      "summary": {
+        "checkpoint-cold": {
+          "payload_bytes": 2036505,
+          "median_restore_ns": 71534375,
+          "median_time_to_resumed_token_ns": 356395667,
+          "p95_time_to_resumed_token_ns": 467453166,
+          "max_measured_transfer_process_rss_bytes": 3096576
+        },
+        "checkpoint-warm": {
+          "payload_bytes": 477161,
+          "median_restore_ns": 41303333,
+          "median_time_to_resumed_token_ns": 332232999,
+          "p95_time_to_resumed_token_ns": 574325375,
+          "max_measured_transfer_process_rss_bytes": 3063808
+        },
+        "qatc-full": {
+          "payload_bytes": 1869667,
+          "median_restore_ns": 14344250,
+          "median_time_to_resumed_token_ns": 308111500,
+          "p95_time_to_resumed_token_ns": 478545916,
+          "max_measured_transfer_process_rss_bytes": 3932160
+        },
+        "rsync-cold": {
+          "payload_bytes": 2954072,
+          "median_restore_ns": 18839417,
+          "median_time_to_resumed_token_ns": 301904875,
+          "p95_time_to_resumed_token_ns": 440469832,
+          "max_measured_transfer_process_rss_bytes": 11173888
+        },
+        "rsync-warm": {
+          "payload_bytes": 687660,
+          "median_restore_ns": 37743125,
+          "median_time_to_resumed_token_ns": 348060416,
+          "p95_time_to_resumed_token_ns": 550769334,
+          "max_measured_transfer_process_rss_bytes": 12730368
+        },
+        "fixed-cold": {
+          "payload_bytes": 2955036,
+          "median_restore_ns": 2131791,
+          "median_time_to_resumed_token_ns": 310405916,
+          "p95_time_to_resumed_token_ns": 350911417,
+          "max_measured_transfer_process_rss_bytes": null
+        },
+        "fixed-warm": {
+          "payload_bytes": 2955036,
+          "median_restore_ns": 3525792,
+          "median_time_to_resumed_token_ns": 298267625,
+          "p95_time_to_resumed_token_ns": 328135626,
+          "max_measured_transfer_process_rss_bytes": null
+        }
+      },
+      "xor": {
+        "candidates": 370,
+        "wins_after_base_digest": 321,
+        "regular_bytes": 1916908,
+        "hybrid_bytes": 1566388
+      },
+      "interrupted": {
+        "verified_before_retry": 193,
+        "resumed_objects": 193,
+        "payload_bytes": 1965179,
+        "manifest_bytes": 72764,
+        "restore_ns": 212347250,
+        "time_to_resumed_token_ns": 475726958
+      },
+      "paced_1024_kib_per_second": {
+        "checkpoint-warm": {
+          "wire_bytes": 491852,
+          "restore_ns": 664789334,
+          "time_to_resumed_token_ns": 930086293,
+          "transfer_process_peak_rss_bytes": 3080192
+        },
+        "qatc-full": {
+          "wire_bytes": 1870054,
+          "restore_ns": 1866856209,
+          "time_to_resumed_token_ns": 2135108667,
+          "transfer_process_peak_rss_bytes": 3653632
+        },
+        "rsync-warm": {
+          "wire_bytes": 687684,
+          "restore_ns": 723284459,
+          "time_to_resumed_token_ns": 999483792,
+          "transfer_process_peak_rss_bytes": 18366464
+        },
+        "rsync-warm-z": {
+          "wire_bytes": 542462,
+          "restore_ns": 582706208,
+          "time_to_resumed_token_ns": 854621083,
+          "transfer_process_peak_rss_bytes": 18055168
+        }
+      }
+    },
+    "phi-f16": {
+      "model_sha256": "3c168af1dea0a414299c7d9077e100ac763370e5a98b3c53801a958a47f0a5db",
+      "dtype": "f16",
+      "raw_bytes": 31461916,
+      "runs": 5,
+      "samples": {
+        "checkpoint-cold": [
+          {
+            "payload_bytes": 26595128,
+            "restore_ns": 141008166,
+            "time_to_resumed_token_ns": 4850943416,
+            "transfer_process_peak_rss_bytes": 3375104
+          },
+          {
+            "payload_bytes": 26595128,
+            "restore_ns": 210188083,
+            "time_to_resumed_token_ns": 2100945041,
+            "transfer_process_peak_rss_bytes": 3391488
+          },
+          {
+            "payload_bytes": 26595128,
+            "restore_ns": 209060666,
+            "time_to_resumed_token_ns": 2165670541,
+            "transfer_process_peak_rss_bytes": 3358720
+          },
+          {
+            "payload_bytes": 26595128,
+            "restore_ns": 241406542,
+            "time_to_resumed_token_ns": 2111237667,
+            "transfer_process_peak_rss_bytes": 3375104
+          },
+          {
+            "payload_bytes": 26595128,
+            "restore_ns": 202605083,
+            "time_to_resumed_token_ns": 2085957333,
+            "transfer_process_peak_rss_bytes": 3375104
+          }
+        ],
+        "checkpoint-warm": [
+          {
+            "payload_bytes": 5414395,
+            "restore_ns": 102001166,
+            "time_to_resumed_token_ns": 1960075582,
+            "transfer_process_peak_rss_bytes": 3391488
+          },
+          {
+            "payload_bytes": 5414395,
+            "restore_ns": 98006625,
+            "time_to_resumed_token_ns": 1958707375,
+            "transfer_process_peak_rss_bytes": 3407872
+          },
+          {
+            "payload_bytes": 5414395,
+            "restore_ns": 152542208,
+            "time_to_resumed_token_ns": 2020713916,
+            "transfer_process_peak_rss_bytes": 3391488
+          },
+          {
+            "payload_bytes": 5414395,
+            "restore_ns": 149481250,
+            "time_to_resumed_token_ns": 2006898208,
+            "transfer_process_peak_rss_bytes": 3391488
+          },
+          {
+            "payload_bytes": 5414395,
+            "restore_ns": 151354459,
+            "time_to_resumed_token_ns": 2027649126,
+            "transfer_process_peak_rss_bytes": 3424256
+          }
+        ],
+        "qatc-full": [
+          {
+            "payload_bytes": 26187055,
+            "restore_ns": 86396250,
+            "time_to_resumed_token_ns": 1994925125,
+            "transfer_process_peak_rss_bytes": 3981312
+          },
+          {
+            "payload_bytes": 26187055,
+            "restore_ns": 86660916,
+            "time_to_resumed_token_ns": 1946547124,
+            "transfer_process_peak_rss_bytes": 3981312
+          },
+          {
+            "payload_bytes": 26187055,
+            "restore_ns": 106904792,
+            "time_to_resumed_token_ns": 1986501959,
+            "transfer_process_peak_rss_bytes": 3981312
+          },
+          {
+            "payload_bytes": 26187055,
+            "restore_ns": 105850042,
+            "time_to_resumed_token_ns": 2002462459,
+            "transfer_process_peak_rss_bytes": 3981312
+          },
+          {
+            "payload_bytes": 26187055,
+            "restore_ns": 109108000,
+            "time_to_resumed_token_ns": 2799981041,
+            "transfer_process_peak_rss_bytes": 3981312
+          }
+        ],
+        "rsync-cold": [
+          {
+            "payload_bytes": 31465902,
+            "restore_ns": 85922667,
+            "time_to_resumed_token_ns": 1949037708,
+            "transfer_process_peak_rss_bytes": 33144832
+          },
+          {
+            "payload_bytes": 31465902,
+            "restore_ns": 85268958,
+            "time_to_resumed_token_ns": 2315215583,
+            "transfer_process_peak_rss_bytes": 33144832
+          },
+          {
+            "payload_bytes": 31465902,
+            "restore_ns": 86599500,
+            "time_to_resumed_token_ns": 1962213959,
+            "transfer_process_peak_rss_bytes": 33144832
+          },
+          {
+            "payload_bytes": 31465902,
+            "restore_ns": 85009083,
+            "time_to_resumed_token_ns": 1984774291,
+            "transfer_process_peak_rss_bytes": 33144832
+          },
+          {
+            "payload_bytes": 31465902,
+            "restore_ns": 138529375,
+            "time_to_resumed_token_ns": 2095218125,
+            "transfer_process_peak_rss_bytes": 33144832
+          }
+        ],
+        "rsync-warm": [
+          {
+            "payload_bytes": 6265182,
+            "restore_ns": 176679208,
+            "time_to_resumed_token_ns": 2026236708,
+            "transfer_process_peak_rss_bytes": 36585472
+          },
+          {
+            "payload_bytes": 6265182,
+            "restore_ns": 181067584,
+            "time_to_resumed_token_ns": 2061485126,
+            "transfer_process_peak_rss_bytes": 36585472
+          },
+          {
+            "payload_bytes": 6265182,
+            "restore_ns": 176997542,
+            "time_to_resumed_token_ns": 2028384708,
+            "transfer_process_peak_rss_bytes": 36585472
+          },
+          {
+            "payload_bytes": 6265182,
+            "restore_ns": 177828875,
+            "time_to_resumed_token_ns": 2042948083,
+            "transfer_process_peak_rss_bytes": 36585472
+          },
+          {
+            "payload_bytes": 6265182,
+            "restore_ns": 206511500,
+            "time_to_resumed_token_ns": 2077095959,
+            "transfer_process_peak_rss_bytes": 36585472
+          }
+        ],
+        "fixed-cold": [
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 19091375,
+            "time_to_resumed_token_ns": 1881636208,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 17412708,
+            "time_to_resumed_token_ns": 1897831833,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 17553542,
+            "time_to_resumed_token_ns": 1887364292,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 17786625,
+            "time_to_resumed_token_ns": 1880214333,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 18283709,
+            "time_to_resumed_token_ns": 1903205709,
+            "transfer_process_peak_rss_bytes": null
+          }
+        ],
+        "fixed-warm": [
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 31840250,
+            "time_to_resumed_token_ns": 1897031375,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 31034541,
+            "time_to_resumed_token_ns": 1973145958,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 34295792,
+            "time_to_resumed_token_ns": 1994113459,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 32006875,
+            "time_to_resumed_token_ns": 2208092458,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 29977667,
+            "time_to_resumed_token_ns": 1908582292,
+            "transfer_process_peak_rss_bytes": null
+          }
+        ]
+      },
+      "summary": {
+        "checkpoint-cold": {
+          "payload_bytes": 26595128,
+          "median_restore_ns": 209060666,
+          "median_time_to_resumed_token_ns": 2111237667,
+          "p95_time_to_resumed_token_ns": 4850943416,
+          "max_measured_transfer_process_rss_bytes": 3391488
+        },
+        "checkpoint-warm": {
+          "payload_bytes": 5414395,
+          "median_restore_ns": 149481250,
+          "median_time_to_resumed_token_ns": 2006898208,
+          "p95_time_to_resumed_token_ns": 2027649126,
+          "max_measured_transfer_process_rss_bytes": 3424256
+        },
+        "qatc-full": {
+          "payload_bytes": 26187055,
+          "median_restore_ns": 105850042,
+          "median_time_to_resumed_token_ns": 1994925125,
+          "p95_time_to_resumed_token_ns": 2799981041,
+          "max_measured_transfer_process_rss_bytes": 3981312
+        },
+        "rsync-cold": {
+          "payload_bytes": 31465902,
+          "median_restore_ns": 85922667,
+          "median_time_to_resumed_token_ns": 1984774291,
+          "p95_time_to_resumed_token_ns": 2315215583,
+          "max_measured_transfer_process_rss_bytes": 33144832
+        },
+        "rsync-warm": {
+          "payload_bytes": 6265182,
+          "median_restore_ns": 177828875,
+          "median_time_to_resumed_token_ns": 2042948083,
+          "p95_time_to_resumed_token_ns": 2077095959,
+          "max_measured_transfer_process_rss_bytes": 36585472
+        },
+        "fixed-cold": {
+          "payload_bytes": 31477308,
+          "median_restore_ns": 17786625,
+          "median_time_to_resumed_token_ns": 1887364292,
+          "p95_time_to_resumed_token_ns": 1903205709,
+          "max_measured_transfer_process_rss_bytes": null
+        },
+        "fixed-warm": {
+          "payload_bytes": 31477308,
+          "median_restore_ns": 31840250,
+          "median_time_to_resumed_token_ns": 1973145958,
+          "p95_time_to_resumed_token_ns": 2208092458,
+          "max_measured_transfer_process_rss_bytes": null
+        }
+      },
+      "xor": {
+        "candidates": 498,
+        "wins_after_base_digest": 389,
+        "regular_bytes": 26042649,
+        "hybrid_bytes": 23834369
+      },
+      "interrupted": {
+        "verified_before_retry": 257,
+        "resumed_objects": 257,
+        "payload_bytes": 26511782,
+        "manifest_bytes": 96922,
+        "restore_ns": 513539583,
+        "time_to_resumed_token_ns": 2426423750
+      },
+      "paced_1024_kib_per_second": {
+        "checkpoint-warm": {
+          "wire_bytes": 5434106,
+          "restore_ns": 5551914917,
+          "time_to_resumed_token_ns": 7776725583,
+          "transfer_process_peak_rss_bytes": 3555328
+        },
+        "qatc-full": {
+          "wire_bytes": 26190410,
+          "restore_ns": 25135377209,
+          "time_to_resumed_token_ns": 27152117876,
+          "transfer_process_peak_rss_bytes": 3981312
+        },
+        "rsync-warm": {
+          "wire_bytes": 6265206,
+          "restore_ns": 6040557834,
+          "time_to_resumed_token_ns": 8916943584,
+          "transfer_process_peak_rss_bytes": 36700160
+        },
+        "rsync-warm-z": {
+          "wire_bytes": 5740839,
+          "restore_ns": 5557902917,
+          "time_to_resumed_token_ns": 7439229084,
+          "transfer_process_peak_rss_bytes": 36765696
+        }
+      }
+    },
+    "phi-bf16": {
+      "model_sha256": "3c168af1dea0a414299c7d9077e100ac763370e5a98b3c53801a958a47f0a5db",
+      "dtype": "bf16",
+      "raw_bytes": 31461916,
+      "runs": 5,
+      "samples": {
+        "checkpoint-cold": [
+          {
+            "payload_bytes": 21016313,
+            "restore_ns": 150045500,
+            "time_to_resumed_token_ns": 2061539541,
+            "transfer_process_peak_rss_bytes": 3506176
+          },
+          {
+            "payload_bytes": 21016313,
+            "restore_ns": 204739000,
+            "time_to_resumed_token_ns": 2171102833,
+            "transfer_process_peak_rss_bytes": 3391488
+          },
+          {
+            "payload_bytes": 21016313,
+            "restore_ns": 204098875,
+            "time_to_resumed_token_ns": 2083564500,
+            "transfer_process_peak_rss_bytes": 3391488
+          },
+          {
+            "payload_bytes": 21016313,
+            "restore_ns": 253898417,
+            "time_to_resumed_token_ns": 2146676084,
+            "transfer_process_peak_rss_bytes": 3588096
+          },
+          {
+            "payload_bytes": 21016313,
+            "restore_ns": 204436375,
+            "time_to_resumed_token_ns": 2074556042,
+            "transfer_process_peak_rss_bytes": 3391488
+          }
+        ],
+        "checkpoint-warm": [
+          {
+            "payload_bytes": 4362134,
+            "restore_ns": 99480542,
+            "time_to_resumed_token_ns": 1957316667,
+            "transfer_process_peak_rss_bytes": 3391488
+          },
+          {
+            "payload_bytes": 4362134,
+            "restore_ns": 107426750,
+            "time_to_resumed_token_ns": 2198590000,
+            "transfer_process_peak_rss_bytes": 3391488
+          },
+          {
+            "payload_bytes": 4362134,
+            "restore_ns": 150156125,
+            "time_to_resumed_token_ns": 2013031542,
+            "transfer_process_peak_rss_bytes": 3375104
+          },
+          {
+            "payload_bytes": 4362134,
+            "restore_ns": 151304375,
+            "time_to_resumed_token_ns": 2033338750,
+            "transfer_process_peak_rss_bytes": 3375104
+          },
+          {
+            "payload_bytes": 4362134,
+            "restore_ns": 148018959,
+            "time_to_resumed_token_ns": 2020774293,
+            "transfer_process_peak_rss_bytes": 3391488
+          }
+        ],
+        "qatc-full": [
+          {
+            "payload_bytes": 20666792,
+            "restore_ns": 82201167,
+            "time_to_resumed_token_ns": 1935126709,
+            "transfer_process_peak_rss_bytes": 3833856
+          },
+          {
+            "payload_bytes": 20666792,
+            "restore_ns": 96888583,
+            "time_to_resumed_token_ns": 1992922375,
+            "transfer_process_peak_rss_bytes": 3833856
+          },
+          {
+            "payload_bytes": 20666792,
+            "restore_ns": 98270375,
+            "time_to_resumed_token_ns": 2062711333,
+            "transfer_process_peak_rss_bytes": 3833856
+          },
+          {
+            "payload_bytes": 20666792,
+            "restore_ns": 94491875,
+            "time_to_resumed_token_ns": 1979161959,
+            "transfer_process_peak_rss_bytes": 3833856
+          },
+          {
+            "payload_bytes": 20666792,
+            "restore_ns": 95464584,
+            "time_to_resumed_token_ns": 1990802584,
+            "transfer_process_peak_rss_bytes": 3833856
+          }
+        ],
+        "rsync-cold": [
+          {
+            "payload_bytes": 31465903,
+            "restore_ns": 84006000,
+            "time_to_resumed_token_ns": 1943763333,
+            "transfer_process_peak_rss_bytes": 33144832
+          },
+          {
+            "payload_bytes": 31465903,
+            "restore_ns": 85556416,
+            "time_to_resumed_token_ns": 1975920458,
+            "transfer_process_peak_rss_bytes": 33144832
+          },
+          {
+            "payload_bytes": 31465903,
+            "restore_ns": 85458875,
+            "time_to_resumed_token_ns": 1948687125,
+            "transfer_process_peak_rss_bytes": 33128448
+          },
+          {
+            "payload_bytes": 31465903,
+            "restore_ns": 85331042,
+            "time_to_resumed_token_ns": 1945256167,
+            "transfer_process_peak_rss_bytes": 33144832
+          },
+          {
+            "payload_bytes": 31465903,
+            "restore_ns": 146416875,
+            "time_to_resumed_token_ns": 2037318709,
+            "transfer_process_peak_rss_bytes": 33128448
+          }
+        ],
+        "rsync-warm": [
+          {
+            "payload_bytes": 6265183,
+            "restore_ns": 184833875,
+            "time_to_resumed_token_ns": 2049677208,
+            "transfer_process_peak_rss_bytes": 36585472
+          },
+          {
+            "payload_bytes": 6265183,
+            "restore_ns": 192105333,
+            "time_to_resumed_token_ns": 2065931791,
+            "transfer_process_peak_rss_bytes": 36585472
+          },
+          {
+            "payload_bytes": 6265183,
+            "restore_ns": 184183375,
+            "time_to_resumed_token_ns": 2107986417,
+            "transfer_process_peak_rss_bytes": 36585472
+          },
+          {
+            "payload_bytes": 6265183,
+            "restore_ns": 186197166,
+            "time_to_resumed_token_ns": 2055655624,
+            "transfer_process_peak_rss_bytes": 36585472
+          },
+          {
+            "payload_bytes": 6265183,
+            "restore_ns": 233552916,
+            "time_to_resumed_token_ns": 2150923083,
+            "transfer_process_peak_rss_bytes": 36585472
+          }
+        ],
+        "fixed-cold": [
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 17428458,
+            "time_to_resumed_token_ns": 1894790249,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 17536834,
+            "time_to_resumed_token_ns": 1910714459,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 17396958,
+            "time_to_resumed_token_ns": 1882279750,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 17551000,
+            "time_to_resumed_token_ns": 1899888583,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 17428916,
+            "time_to_resumed_token_ns": 1905229750,
+            "transfer_process_peak_rss_bytes": null
+          }
+        ],
+        "fixed-warm": [
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 29992833,
+            "time_to_resumed_token_ns": 1885448750,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 34370542,
+            "time_to_resumed_token_ns": 1937854833,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 29955833,
+            "time_to_resumed_token_ns": 1890558958,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 29526417,
+            "time_to_resumed_token_ns": 1892407583,
+            "transfer_process_peak_rss_bytes": null
+          },
+          {
+            "payload_bytes": 31477308,
+            "restore_ns": 29903709,
+            "time_to_resumed_token_ns": 1893626459,
+            "transfer_process_peak_rss_bytes": null
+          }
+        ]
+      },
+      "summary": {
+        "checkpoint-cold": {
+          "payload_bytes": 21016313,
+          "median_restore_ns": 204436375,
+          "median_time_to_resumed_token_ns": 2083564500,
+          "p95_time_to_resumed_token_ns": 2171102833,
+          "max_measured_transfer_process_rss_bytes": 3588096
+        },
+        "checkpoint-warm": {
+          "payload_bytes": 4362134,
+          "median_restore_ns": 148018959,
+          "median_time_to_resumed_token_ns": 2020774293,
+          "p95_time_to_resumed_token_ns": 2198590000,
+          "max_measured_transfer_process_rss_bytes": 3391488
+        },
+        "qatc-full": {
+          "payload_bytes": 20666792,
+          "median_restore_ns": 95464584,
+          "median_time_to_resumed_token_ns": 1990802584,
+          "p95_time_to_resumed_token_ns": 2062711333,
+          "max_measured_transfer_process_rss_bytes": 3833856
+        },
+        "rsync-cold": {
+          "payload_bytes": 31465903,
+          "median_restore_ns": 85458875,
+          "median_time_to_resumed_token_ns": 1948687125,
+          "p95_time_to_resumed_token_ns": 2037318709,
+          "max_measured_transfer_process_rss_bytes": 33144832
+        },
+        "rsync-warm": {
+          "payload_bytes": 6265183,
+          "median_restore_ns": 186197166,
+          "median_time_to_resumed_token_ns": 2065931791,
+          "p95_time_to_resumed_token_ns": 2150923083,
+          "max_measured_transfer_process_rss_bytes": 36585472
+        },
+        "fixed-cold": {
+          "payload_bytes": 31477308,
+          "median_restore_ns": 17428916,
+          "median_time_to_resumed_token_ns": 1899888583,
+          "p95_time_to_resumed_token_ns": 1910714459,
+          "max_measured_transfer_process_rss_bytes": null
+        },
+        "fixed-warm": {
+          "payload_bytes": 31477308,
+          "median_restore_ns": 29955833,
+          "median_time_to_resumed_token_ns": 1892407583,
+          "p95_time_to_resumed_token_ns": 1937854833,
+          "max_measured_transfer_process_rss_bytes": null
+        }
+      },
+      "xor": {
+        "candidates": 498,
+        "wins_after_base_digest": 318,
+        "regular_bytes": 20557772,
+        "hybrid_bytes": 18810874
+      },
+      "interrupted": {
+        "verified_before_retry": 257,
+        "resumed_objects": 257,
+        "payload_bytes": 20929466,
+        "manifest_bytes": 97436,
+        "restore_ns": 515726416,
+        "time_to_resumed_token_ns": 2435488666
+      },
+      "paced_1024_kib_per_second": {
+        "checkpoint-warm": {
+          "wire_bytes": 4381845,
+          "restore_ns": 4538205083,
+          "time_to_resumed_token_ns": 6379862666,
+          "transfer_process_peak_rss_bytes": 3375104
+        },
+        "qatc-full": {
+          "wire_bytes": 20669471,
+          "restore_ns": 19865221875,
+          "time_to_resumed_token_ns": 21726122167,
+          "transfer_process_peak_rss_bytes": 3833856
+        },
+        "rsync-warm": {
+          "wire_bytes": 6265207,
+          "restore_ns": 6035060334,
+          "time_to_resumed_token_ns": 7929968043,
+          "transfer_process_peak_rss_bytes": 36700160
+        },
+        "rsync-warm-z": {
+          "wire_bytes": 4952938,
+          "restore_ns": 4795992208,
+          "time_to_resumed_token_ns": 6720819625,
+          "transfer_process_peak_rss_bytes": 36749312
+        }
+      }
+    }
+  },
+  "relocation": {
+    "case": "qwen-f16",
+    "verified_restored_state": true,
+    "occupied_destination_slot": true,
+    "byte_identical_re_export": true,
+    "matching_continuation": true
+  }
+}
