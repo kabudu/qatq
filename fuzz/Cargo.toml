@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-qatq = { path = ".." }
+qatq = { path = "..", default-features = false }
 
 [[bin]]
 name = "decode_payload"

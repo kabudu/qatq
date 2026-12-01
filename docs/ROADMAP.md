@@ -149,3 +149,8 @@ Geometry profiling must emit observations only. It cannot emit
 certificate semantics.
 
 The pinned runtime exposed post-RoPE keys but not pre-RoPE keys, so the latter comparison remains an explicit corpus limitation. No application-level source for `required_states` or required separation was established. See [`oracle/KV_GEOMETRY_RELEVANCE.md`](oracle/KV_GEOMETRY_RELEVANCE.md).
+
+## QATQ 0.5.0 - Incremental KV checkpoint restore
+
+The [implementation checklist](CHECKPOINT_V0_5.md) records the transport,
+runtime replay, performance and release evidence required for this milestone.

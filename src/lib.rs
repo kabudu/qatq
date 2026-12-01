@@ -785,6 +785,25 @@ fn try_encode_qatq_exact_tensor_le_with_optional_stride(
     ))
 }
 
+/// Decodes an exact tensor under an expected dtype and decoded byte length.
+///
+/// A header mismatch returns an error before allocating a decoded tensor.
+/// Callers should validate the expected length against their own resource limits.
+pub fn decode_qatq_exact_tensor_le_sized(
+    payload: &[u8],
+    dtype: TensorDType,
+    decoded_bytes: usize,
+) -> Result<DecodedTensor, QatqError> {
+    let header = Header::parse_for_mode(payload, CodecMode::QatqExact)?;
+    let (_, encoded_dtype) = parse_qatq_exact_prefix(&payload[HEADER_LEN..])?;
+    if encoded_dtype != dtype
+        || checked_tensor_byte_len(header.value_count, dtype)? != decoded_bytes
+    {
+        return Err(QatqError::InvalidQatqExactBody);
+    }
+    decode_qatq_exact_tensor_le(payload)
+}
+
 pub fn decode_qatq_exact_tensor_le(payload: &[u8]) -> Result<DecodedTensor, QatqError> {
     let header = Header::parse_for_mode(payload, CodecMode::QatqExact)?;
     let body = &payload[HEADER_LEN..];

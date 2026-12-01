@@ -30,6 +30,7 @@ include = [
     "scripts/**",
     "validation/**",
     "docs/ARCHITECTURE.md",
+    "docs/CHECKPOINT_V0_5.md",
     "docs/oracle/**",
     "docs/CREDITS.md",
     "docs/FIXTURES.md",
@@ -71,7 +72,8 @@ path = "src/bin/qatq-kv-geometry.rs"
 required-features = ["geometry"]
 
 [features]
-default = []
+default = ["checkpoint"]
+checkpoint = ["dep:serde", "dep:serde_json", "dep:sha2"]
 oracle = ["dep:num-bigint", "dep:serde", "dep:serde_json", "dep:sha2"]
 geometry = ["dep:half", "dep:serde", "dep:serde_json", "dep:sha2"]
 

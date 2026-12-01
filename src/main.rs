@@ -1,3 +1,6 @@
+#[cfg(feature = "checkpoint")]
+mod checkpoint;
+
 use std::{
     env, fs,
     io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write},
@@ -34,10 +37,15 @@ fn run() -> Result<(), String> {
         Some("encode") => encode_command(&args[2..]),
         Some("encode-chunked") => encode_chunked_command(&args[2..]),
         Some("decode") => decode_command(&args[2..]),
+        #[cfg(feature = "checkpoint")]
+        Some("checkpoint") => checkpoint::run(&args[2..]),
         Some("fixture") => fixture_command(&args[2..]),
         _ => {
             print_usage();
-            Err("expected encode, encode-chunked, decode, or fixture command".to_string())
+            Err(
+                "expected encode, encode-chunked, decode, fixture, or checkpoint command"
+                    .to_string(),
+            )
         }
     }
 }
@@ -1342,6 +1350,8 @@ fn parse_dtype(value: &str) -> Result<TensorDType, String> {
 
 fn print_usage() {
     eprintln!("usage:");
+    #[cfg(feature = "checkpoint")]
+    eprintln!("  qatq checkpoint --help");
     eprintln!(
         "  qatq encode [--mode <lossy-i4|lossless-f32|turboquant-q4|phase1-q4|qatq-exact>] [--dtype <f32|f16|bf16>] [--stride-elements <usize>] [--seed <u64>] <input> <output.qatq>"
     );
