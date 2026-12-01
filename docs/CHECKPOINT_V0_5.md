@@ -12,7 +12,7 @@ The release target is reproducible, byte-exact KV checkpoint restore with reuse 
 - [ ] Extend the benchmark to interrupted baseline transports, independent hosts and additional link conditions.
 - [x] Measure a separate exact XOR residual size experiment. Keep it outside the shipped format until an end-to-end latency and resource benefit is established.
 - [x] Run local formatting, focused and full tests, fixture and benchmark gates, fuzz target build, 85.74% line coverage, package verification and dependency audit.
-- [ ] Review the draft PR and confirm its required CI jobs.
+- [x] Review the implementation and confirm the Rust, coverage, supply-chain, independent Oracle and release-plan checks on [draft PR #56](https://github.com/kabudu/qatq/pull/56).
 - [ ] Prepare and verify v0.5.0 release artifacts after runtime and performance evidence is complete.
 
 Obtain the manifest digest and intended compatibility identity from the trusted producer or control plane. Transport and staging can supply corrupt or missing data. Local directories belong to the operator and must not be writable by untrusted local users. The command interface supports an external transport via a list of missing object names.
@@ -71,6 +71,12 @@ python3 scripts/benchmark_kv_checkpoint.py \
   --prompt prompt.txt --tokens original.tokens --output results.json \
   --runs 5 --bwlimit 1024
 ```
+
+The recorded inputs used 15 repetitions of `The observatory records the
+temperature, wind and humidity every morning.` followed by a space. The base
+appended `Write a brief summary.` The target appended five repetitions of
+`Explain why the data matters to local farmers.` followed by a space. The
+XOR comparison replaced `wind` with `rain` in the target prompt.
 
 The benchmark verifies the restored file digest and token IDs after each run.
 It rotates the local method order, reports transfer-only time and time through
