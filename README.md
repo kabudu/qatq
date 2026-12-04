@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/qatqLogoFinal.png" alt="QATQ logo" width="260">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/quadrants/qatq-quadrants-lockup-dark.svg">
+    <img src="assets/brand/quadrants/qatq-quadrants-lockup-light.svg" alt="QATQ" width="360">
+  </picture>
 </p>
 
 <p align="center">

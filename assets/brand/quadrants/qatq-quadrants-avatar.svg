@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="QATQ Quadrants profile image">
+<rect width="512" height="512" fill="#152B35"/>
+<g transform="translate(53 50) scale(1.65)"><path xmlns="http://www.w3.org/2000/svg" d="M116 30 H77 C51 30 30 51 30 77 V116 H73 V92 C73 81 81 73 92 73 H116Z" fill="#8CB6D2" transform="rotate(0 120 120)" />
+<path xmlns="http://www.w3.org/2000/svg" d="M116 30 H77 C51 30 30 51 30 77 V116 H73 V92 C73 81 81 73 92 73 H116Z" fill="#75BDB5" transform="rotate(90 120 120)" />
+<path xmlns="http://www.w3.org/2000/svg" d="M116 30 H77 C51 30 30 51 30 77 V116 H73 V92 C73 81 81 73 92 73 H116Z" fill="#F1AA69" transform="rotate(180 120 120)" />
+<path xmlns="http://www.w3.org/2000/svg" d="M116 30 H77 C51 30 30 51 30 77 V116 H73 V92 C73 81 81 73 92 73 H116Z" fill="#8CB6D2" transform="rotate(270 120 120)" />
+
+<path xmlns="http://www.w3.org/2000/svg" d="M148 146 L218 202 V217 H198 L132 162Z" fill="#F1AA69" /></g>
+</svg>

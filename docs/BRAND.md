@@ -1,18 +1,17 @@
 # QATQ Brand Notes
 
-The recommended logo direction is a technical mark, not a mascot:
+Quadrants is the QATQ identity. Four tiles form a Q, and the copper tile
+extends into its tail. The four-part construction carries forward the
+quaternion motif from the [original logo](../assets/qatqLogoFinal.png).
 
-- a `Q` ring for the project name;
-- four small nodes for quaternion structure;
-- compressed vertical byte-plane bars for the exact codec surface;
-- dark neutral background with teal and amber accents.
-
-The primary logo is `assets/qatqLogoFinal.png`. It should be used for the
-README, release notes, social cards, and project profiles.
-
-The architecture diagram is `assets/qatq-architecture.svg`. It uses the same
-blue-steel, silver, and amber/copper palette as the final logo and should be
-used when explaining the exact tensor transport flow.
+Use the [light lockup](../assets/brand/quadrants/qatq-quadrants-lockup-light.svg)
+on light backgrounds and the
+[dark lockup](../assets/brand/quadrants/qatq-quadrants-lockup-dark.svg) on dark
+backgrounds. Use the
+[standalone mark](../assets/brand/quadrants/qatq-quadrants-mark-light.svg) in
+narrow spaces and the
+[square avatar](../assets/brand/quadrants/qatq-quadrants-avatar.png) for
+project profiles.
 
 Recommended GitHub/social description:
 
