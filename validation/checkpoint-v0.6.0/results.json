@@ -1,0 +1,871 @@
+{
+  "codec_revision": "8dedefae714a1a6a42f99ae1a8d784b9a2c1d471",
+  "hardware": "Apple M4",
+  "os_version": "27.0.1",
+  "runtime": "llama.cpp@7992aa7c8e21ea2eb7a5e4802da56eec7b376036",
+  "model": "Qwen/Qwen2.5-0.5B-Instruct-GGUF q4_k_m",
+  "model_revision": "9217f5db79a29953eb74d5343926648285ec7e67",
+  "warm_edited_prefix_repetitions": 38,
+  "v1_manifest_sha256": "241627dccb70cad9b317d4dded518e000ac83a2b86f5470a49df3a3f171df27d",
+  "staged_interruption": {
+    "candidate_objects": 49,
+    "verified_before_retry": 24,
+    "remaining_on_retry": 25,
+    "restored_sha256": "1b1e9c559d698c8ffbce41f6fa3709cc62f02e91201a54ec0aed0dc0fdc6b858",
+    "matched_token_ids": 16
+  },
+  "comparisons": {
+    "bf16-alternate": {
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "dtype": "bf16",
+      "raw_bytes": 6263340,
+      "runs": 5,
+      "samples": {
+        "independent": [
+          {
+            "incremental_storage_bytes": 388287,
+            "payload_bytes": 388287,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 52343333,
+            "plan_ns": 51158291,
+            "recover_ns": 66062166,
+            "local_restore_ns": 71941042,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 318277166
+          },
+          {
+            "incremental_storage_bytes": 388287,
+            "payload_bytes": 388287,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 52343333,
+            "plan_ns": 53551459,
+            "recover_ns": 62014375,
+            "local_restore_ns": 48764333,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 347205333
+          },
+          {
+            "incremental_storage_bytes": 388287,
+            "payload_bytes": 388287,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 52343333,
+            "plan_ns": 50547083,
+            "recover_ns": 55445416,
+            "local_restore_ns": 62158458,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 469530667
+          },
+          {
+            "incremental_storage_bytes": 388287,
+            "payload_bytes": 388287,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 52343333,
+            "plan_ns": 43433875,
+            "recover_ns": 51047958,
+            "local_restore_ns": 44189333,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 295886042
+          },
+          {
+            "incremental_storage_bytes": 388287,
+            "payload_bytes": 388287,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 52343333,
+            "plan_ns": 41583792,
+            "recover_ns": 54417041,
+            "local_restore_ns": 47500875,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 301745083
+          }
+        ],
+        "delta": [
+          {
+            "incremental_storage_bytes": 210667,
+            "payload_bytes": 210667,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 72720792,
+            "plan_ns": 54734333,
+            "recover_ns": 63738791,
+            "local_restore_ns": 53952792,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 344244000
+          },
+          {
+            "incremental_storage_bytes": 210667,
+            "payload_bytes": 210667,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 72720792,
+            "plan_ns": 48155542,
+            "recover_ns": 61167083,
+            "local_restore_ns": 56402583,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 339336167
+          },
+          {
+            "incremental_storage_bytes": 210667,
+            "payload_bytes": 210667,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 72720792,
+            "plan_ns": 52657750,
+            "recover_ns": 67805916,
+            "local_restore_ns": 66315583,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 340944041
+          },
+          {
+            "incremental_storage_bytes": 210667,
+            "payload_bytes": 210667,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 72720792,
+            "plan_ns": 46256959,
+            "recover_ns": 54580625,
+            "local_restore_ns": 45614708,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 309494500
+          },
+          {
+            "incremental_storage_bytes": 210667,
+            "payload_bytes": 210667,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 72720792,
+            "plan_ns": 45046958,
+            "recover_ns": 61783292,
+            "local_restore_ns": 46481709,
+            "recover_peak_rss_bytes": 3309568,
+            "replay_first_token_ns": 290742375
+          }
+        ]
+      }
+    },
+    "bf16-base": {
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "dtype": "bf16",
+      "raw_bytes": 6263340,
+      "runs": 5,
+      "samples": {
+        "independent": [
+          {
+            "incremental_storage_bytes": 889799,
+            "payload_bytes": 889799,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 61861208,
+            "plan_ns": 39911000,
+            "recover_ns": 64885791,
+            "local_restore_ns": 42107166,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 311429292
+          },
+          {
+            "incremental_storage_bytes": 889799,
+            "payload_bytes": 889799,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 61861208,
+            "plan_ns": 41619958,
+            "recover_ns": 63959167,
+            "local_restore_ns": 43641875,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 285727875
+          },
+          {
+            "incremental_storage_bytes": 889799,
+            "payload_bytes": 889799,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 61861208,
+            "plan_ns": 42357083,
+            "recover_ns": 63345917,
+            "local_restore_ns": 43564125,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 283798458
+          },
+          {
+            "incremental_storage_bytes": 889799,
+            "payload_bytes": 889799,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 61861208,
+            "plan_ns": 42968250,
+            "recover_ns": 78420250,
+            "local_restore_ns": 43862458,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 286953833
+          },
+          {
+            "incremental_storage_bytes": 889799,
+            "payload_bytes": 889799,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 61861208,
+            "plan_ns": 43135750,
+            "recover_ns": 63129666,
+            "local_restore_ns": 43686625,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 291257875
+          }
+        ],
+        "delta": [
+          {
+            "incremental_storage_bytes": 889799,
+            "payload_bytes": 889799,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 65219375,
+            "plan_ns": 45024500,
+            "recover_ns": 67514125,
+            "local_restore_ns": 43317500,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 282882458
+          },
+          {
+            "incremental_storage_bytes": 889799,
+            "payload_bytes": 889799,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 65219375,
+            "plan_ns": 44274583,
+            "recover_ns": 69989042,
+            "local_restore_ns": 43808583,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 291957292
+          },
+          {
+            "incremental_storage_bytes": 889799,
+            "payload_bytes": 889799,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 65219375,
+            "plan_ns": 44798125,
+            "recover_ns": 71777625,
+            "local_restore_ns": 46221500,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 304992042
+          },
+          {
+            "incremental_storage_bytes": 889799,
+            "payload_bytes": 889799,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 65219375,
+            "plan_ns": 43302667,
+            "recover_ns": 62892541,
+            "local_restore_ns": 43587583,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 280807625
+          },
+          {
+            "incremental_storage_bytes": 889799,
+            "payload_bytes": 889799,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 65219375,
+            "plan_ns": 44605958,
+            "recover_ns": 62208584,
+            "local_restore_ns": 43792541,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 296326458
+          }
+        ]
+      }
+    },
+    "bf16-paced": {
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "dtype": "bf16",
+      "raw_bytes": 6263340,
+      "runs": 5,
+      "samples": {
+        "independent": [
+          {
+            "incremental_storage_bytes": 388287,
+            "payload_bytes": 388287,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 52605083,
+            "plan_ns": 43768625,
+            "recover_ns": 56207875,
+            "local_restore_ns": 45377667,
+            "delivery_ns": 498499333,
+            "wire_bytes": 395850,
+            "transfer_and_recover_ns": 554707208,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 292497792
+          },
+          {
+            "incremental_storage_bytes": 388287,
+            "payload_bytes": 388287,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 52605083,
+            "plan_ns": 51264750,
+            "recover_ns": 58353542,
+            "local_restore_ns": 48846041,
+            "delivery_ns": 522995959,
+            "wire_bytes": 395850,
+            "transfer_and_recover_ns": 581349501,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 323551500
+          },
+          {
+            "incremental_storage_bytes": 388287,
+            "payload_bytes": 388287,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 52605083,
+            "plan_ns": 53293959,
+            "recover_ns": 61122000,
+            "local_restore_ns": 60327125,
+            "delivery_ns": 507180166,
+            "wire_bytes": 395850,
+            "transfer_and_recover_ns": 568302166,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 340491209
+          },
+          {
+            "incremental_storage_bytes": 388287,
+            "payload_bytes": 388287,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 52605083,
+            "plan_ns": 43729833,
+            "recover_ns": 56670875,
+            "local_restore_ns": 45615833,
+            "delivery_ns": 507039833,
+            "wire_bytes": 395850,
+            "transfer_and_recover_ns": 563710708,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 347722459
+          },
+          {
+            "incremental_storage_bytes": 388287,
+            "payload_bytes": 388287,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 52605083,
+            "plan_ns": 45529083,
+            "recover_ns": 59868291,
+            "local_restore_ns": 44250417,
+            "delivery_ns": 508543292,
+            "wire_bytes": 395850,
+            "transfer_and_recover_ns": 568411583,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 299456333
+          }
+        ],
+        "delta": [
+          {
+            "incremental_storage_bytes": 210667,
+            "payload_bytes": 210667,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 56585459,
+            "plan_ns": 47873417,
+            "recover_ns": 62706084,
+            "local_restore_ns": 46982750,
+            "delivery_ns": 336235167,
+            "wire_bytes": 221703,
+            "transfer_and_recover_ns": 398941251,
+            "recover_peak_rss_bytes": 3309568,
+            "replay_first_token_ns": 292590291
+          },
+          {
+            "incremental_storage_bytes": 210667,
+            "payload_bytes": 210667,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 56585459,
+            "plan_ns": 44224583,
+            "recover_ns": 58846500,
+            "local_restore_ns": 51815333,
+            "delivery_ns": 342622625,
+            "wire_bytes": 221703,
+            "transfer_and_recover_ns": 401469125,
+            "recover_peak_rss_bytes": 3309568,
+            "replay_first_token_ns": 294581750
+          },
+          {
+            "incremental_storage_bytes": 210667,
+            "payload_bytes": 210667,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 56585459,
+            "plan_ns": 47006292,
+            "recover_ns": 57636500,
+            "local_restore_ns": 96731709,
+            "delivery_ns": 337432750,
+            "wire_bytes": 221703,
+            "transfer_and_recover_ns": 395069250,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 297276125
+          },
+          {
+            "incremental_storage_bytes": 210667,
+            "payload_bytes": 210667,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 56585459,
+            "plan_ns": 51654959,
+            "recover_ns": 71592666,
+            "local_restore_ns": 51335916,
+            "delivery_ns": 342423083,
+            "wire_bytes": 221703,
+            "transfer_and_recover_ns": 414015749,
+            "recover_peak_rss_bytes": 3309568,
+            "replay_first_token_ns": 380388333
+          },
+          {
+            "incremental_storage_bytes": 210667,
+            "payload_bytes": 210667,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 56585459,
+            "plan_ns": 53500042,
+            "recover_ns": 57271000,
+            "local_restore_ns": 52422375,
+            "delivery_ns": 345410000,
+            "wire_bytes": 221703,
+            "transfer_and_recover_ns": 402681000,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 300958625
+          }
+        ]
+      }
+    },
+    "f16-alternate": {
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "dtype": "f16",
+      "raw_bytes": 6263340,
+      "runs": 5,
+      "samples": {
+        "independent": [
+          {
+            "incremental_storage_bytes": 445837,
+            "payload_bytes": 445837,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 90899250,
+            "plan_ns": 45013041,
+            "recover_ns": 67307291,
+            "local_restore_ns": 49929208,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 348398208
+          },
+          {
+            "incremental_storage_bytes": 445837,
+            "payload_bytes": 445837,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 90899250,
+            "plan_ns": 48335834,
+            "recover_ns": 63046541,
+            "local_restore_ns": 48764209,
+            "recover_peak_rss_bytes": 3244032,
+            "replay_first_token_ns": 339392500
+          },
+          {
+            "incremental_storage_bytes": 445837,
+            "payload_bytes": 445837,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 90899250,
+            "plan_ns": 48406625,
+            "recover_ns": 68491583,
+            "local_restore_ns": 54137167,
+            "recover_peak_rss_bytes": 3244032,
+            "replay_first_token_ns": 308564875
+          },
+          {
+            "incremental_storage_bytes": 445837,
+            "payload_bytes": 445837,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 90899250,
+            "plan_ns": 44258333,
+            "recover_ns": 51468375,
+            "local_restore_ns": 57013042,
+            "recover_peak_rss_bytes": 3244032,
+            "replay_first_token_ns": 297106208
+          },
+          {
+            "incremental_storage_bytes": 445837,
+            "payload_bytes": 445837,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 90899250,
+            "plan_ns": 51560625,
+            "recover_ns": 55285500,
+            "local_restore_ns": 51253292,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 297871292
+          }
+        ],
+        "delta": [
+          {
+            "incremental_storage_bytes": 226200,
+            "payload_bytes": 226200,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 63111708,
+            "plan_ns": 45771125,
+            "recover_ns": 57501333,
+            "local_restore_ns": 53944000,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 322972708
+          },
+          {
+            "incremental_storage_bytes": 226200,
+            "payload_bytes": 226200,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 63111708,
+            "plan_ns": 49607834,
+            "recover_ns": 62001000,
+            "local_restore_ns": 53486042,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 322651125
+          },
+          {
+            "incremental_storage_bytes": 226200,
+            "payload_bytes": 226200,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 63111708,
+            "plan_ns": 48020083,
+            "recover_ns": 60766583,
+            "local_restore_ns": 59593250,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 353121500
+          },
+          {
+            "incremental_storage_bytes": 226200,
+            "payload_bytes": 226200,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 63111708,
+            "plan_ns": 64916750,
+            "recover_ns": 60888250,
+            "local_restore_ns": 50800833,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 331983958
+          },
+          {
+            "incremental_storage_bytes": 226200,
+            "payload_bytes": 226200,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 63111708,
+            "plan_ns": 49165792,
+            "recover_ns": 69306208,
+            "local_restore_ns": 50681417,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 307494041
+          }
+        ]
+      }
+    },
+    "f16-base": {
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "dtype": "f16",
+      "raw_bytes": 6263340,
+      "runs": 5,
+      "samples": {
+        "independent": [
+          {
+            "incremental_storage_bytes": 1074880,
+            "payload_bytes": 1074880,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 67272709,
+            "plan_ns": 50614917,
+            "recover_ns": 74626833,
+            "local_restore_ns": 47930125,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 284352666
+          },
+          {
+            "incremental_storage_bytes": 1074880,
+            "payload_bytes": 1074880,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 67272709,
+            "plan_ns": 42428583,
+            "recover_ns": 64804833,
+            "local_restore_ns": 47722875,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 287212917
+          },
+          {
+            "incremental_storage_bytes": 1074880,
+            "payload_bytes": 1074880,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 67272709,
+            "plan_ns": 43673000,
+            "recover_ns": 66507000,
+            "local_restore_ns": 43202500,
+            "recover_peak_rss_bytes": 3244032,
+            "replay_first_token_ns": 290115333
+          },
+          {
+            "incremental_storage_bytes": 1074880,
+            "payload_bytes": 1074880,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 67272709,
+            "plan_ns": 42375166,
+            "recover_ns": 64422542,
+            "local_restore_ns": 47409584,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 306604458
+          },
+          {
+            "incremental_storage_bytes": 1074880,
+            "payload_bytes": 1074880,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 67272709,
+            "plan_ns": 41584583,
+            "recover_ns": 64608708,
+            "local_restore_ns": 43064542,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 297107708
+          }
+        ],
+        "delta": [
+          {
+            "incremental_storage_bytes": 1074880,
+            "payload_bytes": 1074880,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 83284458,
+            "plan_ns": 46817833,
+            "recover_ns": 69350250,
+            "local_restore_ns": 51085208,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 336270208
+          },
+          {
+            "incremental_storage_bytes": 1074880,
+            "payload_bytes": 1074880,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 83284458,
+            "plan_ns": 44940209,
+            "recover_ns": 67079083,
+            "local_restore_ns": 207680417,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 295669666
+          },
+          {
+            "incremental_storage_bytes": 1074880,
+            "payload_bytes": 1074880,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 83284458,
+            "plan_ns": 43776416,
+            "recover_ns": 65057834,
+            "local_restore_ns": 46731500,
+            "recover_peak_rss_bytes": 3260416,
+            "replay_first_token_ns": 301301458
+          },
+          {
+            "incremental_storage_bytes": 1074880,
+            "payload_bytes": 1074880,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 83284458,
+            "plan_ns": 51478708,
+            "recover_ns": 63826041,
+            "local_restore_ns": 47771375,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 289415875
+          },
+          {
+            "incremental_storage_bytes": 1074880,
+            "payload_bytes": 1074880,
+            "delta_objects": 0,
+            "reusable_blocks": 625,
+            "pack_ns": 83284458,
+            "plan_ns": 45072583,
+            "recover_ns": 63413458,
+            "local_restore_ns": 43551125,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 287356750
+          }
+        ]
+      }
+    },
+    "f16-paced": {
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "dtype": "f16",
+      "raw_bytes": 6263340,
+      "runs": 5,
+      "samples": {
+        "independent": [
+          {
+            "incremental_storage_bytes": 445837,
+            "payload_bytes": 445837,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 56325042,
+            "plan_ns": 46457875,
+            "recover_ns": 68942667,
+            "local_restore_ns": 54720833,
+            "delivery_ns": 574150333,
+            "wire_bytes": 453400,
+            "transfer_and_recover_ns": 643093000,
+            "recover_peak_rss_bytes": 3244032,
+            "replay_first_token_ns": 320424041
+          },
+          {
+            "incremental_storage_bytes": 445837,
+            "payload_bytes": 445837,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 56325042,
+            "plan_ns": 43942167,
+            "recover_ns": 57770917,
+            "local_restore_ns": 44670458,
+            "delivery_ns": 562628917,
+            "wire_bytes": 453400,
+            "transfer_and_recover_ns": 620399834,
+            "recover_peak_rss_bytes": 3227648,
+            "replay_first_token_ns": 302115667
+          },
+          {
+            "incremental_storage_bytes": 445837,
+            "payload_bytes": 445837,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 56325042,
+            "plan_ns": 46012000,
+            "recover_ns": 61501041,
+            "local_restore_ns": 70104750,
+            "delivery_ns": 564938667,
+            "wire_bytes": 453400,
+            "transfer_and_recover_ns": 626439708,
+            "recover_peak_rss_bytes": 3244032,
+            "replay_first_token_ns": 425420750
+          },
+          {
+            "incremental_storage_bytes": 445837,
+            "payload_bytes": 445837,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 56325042,
+            "plan_ns": 43571583,
+            "recover_ns": 62815208,
+            "local_restore_ns": 46739209,
+            "delivery_ns": 565049833,
+            "wire_bytes": 453400,
+            "transfer_and_recover_ns": 627865041,
+            "recover_peak_rss_bytes": 3244032,
+            "replay_first_token_ns": 293370750
+          },
+          {
+            "incremental_storage_bytes": 445837,
+            "payload_bytes": 445837,
+            "delta_objects": 0,
+            "reusable_blocks": 720,
+            "pack_ns": 56325042,
+            "plan_ns": 45231042,
+            "recover_ns": 77454500,
+            "local_restore_ns": 46862542,
+            "delivery_ns": 578532791,
+            "wire_bytes": 453400,
+            "transfer_and_recover_ns": 655987291,
+            "recover_peak_rss_bytes": 3227648,
+            "replay_first_token_ns": 304077500
+          }
+        ],
+        "delta": [
+          {
+            "incremental_storage_bytes": 226200,
+            "payload_bytes": 226200,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 59326375,
+            "plan_ns": 62216291,
+            "recover_ns": 58935000,
+            "local_restore_ns": 52418875,
+            "delivery_ns": 357418208,
+            "wire_bytes": 237236,
+            "transfer_and_recover_ns": 416353208,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 309874750
+          },
+          {
+            "incremental_storage_bytes": 226200,
+            "payload_bytes": 226200,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 59326375,
+            "plan_ns": 45294292,
+            "recover_ns": 58672250,
+            "local_restore_ns": 47599333,
+            "delivery_ns": 355452875,
+            "wire_bytes": 237236,
+            "transfer_and_recover_ns": 414125125,
+            "recover_peak_rss_bytes": 3293184,
+            "replay_first_token_ns": 310470708
+          },
+          {
+            "incremental_storage_bytes": 226200,
+            "payload_bytes": 226200,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 59326375,
+            "plan_ns": 55554667,
+            "recover_ns": 68604250,
+            "local_restore_ns": 48279917,
+            "delivery_ns": 399000208,
+            "wire_bytes": 237236,
+            "transfer_and_recover_ns": 467604458,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 308460000
+          },
+          {
+            "incremental_storage_bytes": 226200,
+            "payload_bytes": 226200,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 59326375,
+            "plan_ns": 47047250,
+            "recover_ns": 67542291,
+            "local_restore_ns": 50305500,
+            "delivery_ns": 362994291,
+            "wire_bytes": 237236,
+            "transfer_and_recover_ns": 430536582,
+            "recover_peak_rss_bytes": 3391488,
+            "replay_first_token_ns": 311365333
+          },
+          {
+            "incremental_storage_bytes": 226200,
+            "payload_bytes": 226200,
+            "delta_objects": 49,
+            "reusable_blocks": 720,
+            "pack_ns": 59326375,
+            "plan_ns": 49377917,
+            "recover_ns": 62050333,
+            "local_restore_ns": 46032625,
+            "delivery_ns": 352170042,
+            "wire_bytes": 237236,
+            "transfer_and_recover_ns": 414220375,
+            "recover_peak_rss_bytes": 3276800,
+            "replay_first_token_ns": 288942959
+          }
+        ]
+      }
+    }
+  }
+}

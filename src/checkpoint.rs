@@ -1,3 +1,5 @@
+//! Exact checkpoint transfer planning and CLI support.
+
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
@@ -5,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use qatq::{
+use crate::{
     QatcDecodeLimits, TensorDType, decode_qatq_exact_bytes_container_with_limits,
     encode_qatq_exact_bytes_container, try_encode_qatq_exact_tensor_le,
 };
@@ -15,6 +17,7 @@ use sha2::{Digest, Sha256};
 const MAX_BLOCK: usize = 1024 * 1024;
 const MAX_FORMAT: usize = 16 * 1024 * 1024;
 const MAX_BLOCKS: usize = 65_536;
+const DELTA_MANIFEST_OVERHEAD: usize = 74; // ,"base":"<64 hex digits>"
 const MAX_SNAPSHOT: u64 = 64 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -55,7 +58,7 @@ impl Dtype {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Span {
     name: String,
@@ -78,6 +81,12 @@ struct Layout {
 struct Block {
     span: Span,
     digest: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_base",
+        skip_serializing_if = "Option::is_none"
+    )]
+    base: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -88,8 +97,16 @@ struct Manifest {
     blocks: Vec<Block>,
 }
 
+fn deserialize_base<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
 const HELP: &str = "\
 qatq checkpoint pack <layout.json> <input> <store> <manifest.json>
+qatq checkpoint pack-delta <layout.json> <input> <store> <manifest.json> <base-manifest.json> <base-sha256>
+qatq checkpoint plan <manifest.json> <manifest-sha256> <identity.json> <source-store> <store>
 qatq checkpoint missing <manifest.json> <manifest-sha256> <identity.json> <store>
 qatq checkpoint pull <manifest.json> <manifest-sha256> <identity.json> <source-store> <store>
 qatq checkpoint verify <manifest.json> <manifest-sha256> <identity.json> <store>
@@ -97,7 +114,8 @@ qatq checkpoint read <manifest.json> <manifest-sha256> <identity.json> <store> <
 qatq checkpoint recover <manifest.json> <manifest-sha256> <identity.json> <source-store> <store> <output>
 qatq checkpoint restore <manifest.json> <manifest-sha256> <identity.json> <store> <output>";
 
-pub(super) fn run(args: &[String]) -> Result<(), String> {
+#[doc(hidden)]
+pub fn run_cli(args: &[String]) -> Result<(), String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         [] | ["--help"] | ["-h"] => {
@@ -110,22 +128,58 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
                 Path::new(input),
                 Path::new(store),
                 Path::new(manifest),
+                None,
             )?;
             println!("{digest}");
             Ok(())
         }
+        [
+            "pack-delta",
+            layout,
+            input,
+            store,
+            manifest,
+            base,
+            base_digest,
+        ] => {
+            let digest = pack(
+                Path::new(layout),
+                Path::new(input),
+                Path::new(store),
+                Path::new(manifest),
+                Some((Path::new(base), base_digest)),
+            )?;
+            println!("{digest}");
+            Ok(())
+        }
+        ["plan", manifest, digest, identity, source, store] => {
+            let plan = plan_transfer(
+                Path::new(manifest),
+                digest,
+                Path::new(identity),
+                Path::new(source),
+                Path::new(store),
+            )
+            .map_err(|err| err.to_string())?;
+            serde_json::to_writer(io::stdout().lock(), &plan).map_err(|err| err.to_string())?;
+            println!();
+            Ok(())
+        }
         ["missing", manifest, digest, identity, store] => {
-            let manifest = load_manifest(manifest, digest, identity)?;
+            let manifest = load_manifest(Path::new(manifest), digest, Path::new(identity))?;
             let mut out = io::stdout().lock();
+            let mut seen = HashSet::new();
             for block in manifest.unique_blocks() {
-                if !have(Path::new(store), block)? {
-                    writeln!(out, "{}", block.digest).map_err(|err| err.to_string())?;
+                for name in missing_objects(Path::new(store), block)? {
+                    if seen.insert(name.clone()) {
+                        writeln!(out, "{name}").map_err(|err| err.to_string())?;
+                    }
                 }
             }
             Ok(())
         }
         ["pull", manifest, digest, identity, source, store] => {
-            let manifest = load_manifest(manifest, digest, identity)?;
+            let manifest = load_manifest(Path::new(manifest), digest, Path::new(identity))?;
             let store = Path::new(store);
             ensure_store(store)?;
             let mut received = 0;
@@ -141,29 +195,27 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         ["verify", manifest, digest, identity, store] => {
-            let manifest = load_manifest(manifest, digest, identity)?;
+            let manifest = load_manifest(Path::new(manifest), digest, Path::new(identity))?;
             for block in manifest.unique_blocks() {
-                let encoded = read_object(Path::new(store), block)?;
-                decode_object(&encoded, block)?;
+                read_resolved(Path::new(store), block)?;
             }
             println!("verified {} blocks", manifest.blocks.len());
             Ok(())
         }
         ["read", manifest, digest, identity, store, index, output] => {
-            let manifest = load_manifest(manifest, digest, identity)?;
+            let manifest = load_manifest(Path::new(manifest), digest, Path::new(identity))?;
             let index = index.parse::<usize>().map_err(|_| "invalid block index")?;
             let block = manifest
                 .blocks
                 .get(index)
                 .ok_or("block index out of range")?;
-            let encoded = read_object(Path::new(store), block)?;
-            let raw = decode_object(&encoded, block)?;
+            let raw = read_resolved(Path::new(store), block)?;
             write_staged(Path::new(output), false, |file| {
                 file.write_all(&raw).map_err(|err| err.to_string())
             })
         }
         ["recover", manifest, digest, identity, source, store, output] => {
-            let manifest = load_manifest(manifest, digest, identity)?;
+            let manifest = load_manifest(Path::new(manifest), digest, Path::new(identity))?;
             let store = Path::new(store);
             ensure_store(store)?;
             let mut received = 0;
@@ -181,12 +233,106 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         ["restore", manifest, digest, identity, store, output] => {
-            let manifest = load_manifest(manifest, digest, identity)?;
+            let manifest = load_manifest(Path::new(manifest), digest, Path::new(identity))?;
             restore(&manifest, Path::new(output), |block| {
-                decode_object(&read_object(Path::new(store), block)?, block)
+                read_resolved(Path::new(store), block)
             })
         }
         _ => Err(HELP.to_string()),
+    }
+}
+
+/// A sender object required by the receiver, in transfer order.
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub struct TransferObject {
+    /// A validated filename relative to the sender store.
+    pub name: String,
+    /// Size of the encoded object, including any format header.
+    pub encoded_bytes: u64,
+}
+
+/// An advisory plan for a snapshot of the sender and receiver stores.
+///
+/// The caller supplies transport and should replan after an interruption.
+/// QATQ verifies objects again when importing and restoring them.
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub struct TransferPlan {
+    /// Number of distinct target blocks already verified at the receiver.
+    pub reusable_blocks: usize,
+    /// Deduplicated missing objects, with each missing base preceding its delta.
+    pub objects: Vec<TransferObject>,
+    /// Sum of the encoded object lengths, excluding the manifest and transport framing.
+    pub encoded_bytes: u64,
+}
+
+/// The manifest, identity or one of the stores could not be verified.
+#[derive(Debug)]
+pub struct PlanError(String);
+
+impl std::fmt::Display for PlanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PlanError {}
+
+/// Verify a manifest and plan the objects a receiver still needs.
+///
+/// Supply the expected manifest SHA-256 and identity from a trusted source.
+/// Both stores must be operator-controlled. A missing receiver directory is
+/// treated as empty. This function performs bounded reads and writes nothing.
+///
+/// # Errors
+///
+/// Returns an error for incompatible identity, invalid metadata, unreadable
+/// stores or missing or corrupt required objects at the sender.
+pub fn plan_transfer(
+    manifest: &Path,
+    expected_sha256: &str,
+    identity: &Path,
+    source: &Path,
+    receiver: &Path,
+) -> Result<TransferPlan, PlanError> {
+    let manifest = load_manifest(manifest, expected_sha256, identity).map_err(PlanError)?;
+    let mut plan = TransferPlan {
+        reusable_blocks: 0,
+        objects: Vec::new(),
+        encoded_bytes: 0,
+    };
+    let mut seen = HashSet::new();
+    for block in manifest.unique_blocks() {
+        if have(receiver, block).map_err(PlanError)? {
+            plan.reusable_blocks += 1;
+            continue;
+        }
+        visit_transfer_objects(source, receiver, block, |name, bytes| {
+            if seen.insert(name.to_owned()) {
+                let encoded_bytes = bytes.len() as u64;
+                plan.encoded_bytes += encoded_bytes;
+                plan.objects.push(TransferObject {
+                    name: name.to_owned(),
+                    encoded_bytes,
+                });
+            }
+            Ok(())
+        })
+        .map_err(PlanError)?;
+    }
+    Ok(plan)
+}
+
+impl Block {
+    fn base_block(&self) -> Option<Self> {
+        Some(Self {
+            span: self.span.clone(),
+            digest: self.base.clone()?,
+            base: None,
+        })
+    }
+
+    fn delta_name(&self, base: &Self) -> String {
+        format!("{}.{}.delta", self.digest, base.digest)
     }
 }
 
@@ -283,32 +429,56 @@ fn validate_layout<'a>(
     Ok(total)
 }
 
-fn load_manifest(path: &str, expected: &str, identity_path: &str) -> Result<Manifest, String> {
-    let bytes = read_bounded(Path::new(path), MAX_FORMAT)?;
+fn load_manifest(path: &Path, expected: &str, identity_path: &Path) -> Result<Manifest, String> {
+    let identity: Identity = read_json(identity_path, 4096)?;
+    read_manifest(path, expected, &identity)
+}
+
+fn read_manifest(path: &Path, expected: &str, identity: &Identity) -> Result<Manifest, String> {
+    let bytes = read_bounded(path, MAX_FORMAT)?;
     if !is_digest(expected) || digest(&bytes) != expected {
         return Err("manifest SHA-256 mismatch".into());
     }
     let manifest: Manifest =
         serde_json::from_slice(&bytes).map_err(|err| format!("manifest: {err}"))?;
-    let identity: Identity = read_json(Path::new(identity_path), 4096)?;
-    if manifest.identity != identity {
+    if &manifest.identity != identity {
         return Err("checkpoint identity mismatch".into());
     }
+    if !matches!(manifest.version, 1 | 2) {
+        return Err("invalid checkpoint version or identity".into());
+    }
     validate_layout(
-        manifest.version,
-        &identity,
+        1,
+        identity,
         manifest.blocks.iter().map(|block| &block.span).enumerate(),
     )?;
     let mut seen = HashMap::new();
+    let mut bases = HashMap::new();
     for block in &manifest.blocks {
         let attributes = (block.span.len, block.span.dtype);
         if !is_digest(&block.digest)
             || seen
-                .insert(&block.digest, attributes)
-                .is_some_and(|old| old != attributes)
+                .insert(&block.digest, (attributes, &block.base))
+                .is_some_and(|old| old != (attributes, &block.base))
         {
             return Err("invalid or inconsistent block digest".into());
         }
+        if let Some(base) = &block.base
+            && (manifest.version != 2
+                || !is_digest(base)
+                || base == &block.digest
+                || bases
+                    .insert(base, attributes)
+                    .is_some_and(|old| old != attributes))
+        {
+            return Err("invalid or inconsistent checkpoint delta base".into());
+        }
+    }
+    if bases.into_iter().any(|(base, attributes)| {
+        seen.get(base)
+            .is_some_and(|(other, _)| *other != attributes)
+    }) {
+        return Err("inconsistent checkpoint base attributes".into());
     }
     Ok(manifest)
 }
@@ -374,7 +544,7 @@ fn have(store: &Path, block: &Block) -> Result<bool, String> {
     Ok(read_cached(store, block)?.is_some())
 }
 
-fn read_cached(store: &Path, block: &Block) -> Result<Option<Vec<u8>>, String> {
+fn read_independent(store: &Path, block: &Block) -> Result<Option<Vec<u8>>, String> {
     let path = store.join(&block.digest);
     match read_file(&path, block.span.len + 1) {
         Ok(bytes) => Ok(decode_object(&bytes, block).ok()),
@@ -390,13 +560,116 @@ fn read_cached(store: &Path, block: &Block) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
+fn read_resolved(store: &Path, block: &Block) -> Result<Vec<u8>, String> {
+    if block.base.is_none() {
+        return decode_object(&read_object(store, block)?, block);
+    }
+    read_cached(store, block)?
+        .ok_or_else(|| format!("missing or invalid checkpoint object {}", block.digest))
+}
+
+fn read_cached(store: &Path, block: &Block) -> Result<Option<Vec<u8>>, String> {
+    if let Some(raw) = read_independent(store, block)? {
+        return Ok(Some(raw));
+    }
+    let Some(base) = block.base_block() else {
+        return Ok(None);
+    };
+    let path = store.join(block.delta_name(&base));
+    let encoded = match read_file(&path, block.span.len) {
+        Ok(bytes) => bytes,
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(err) => return Err(format!("{}: {err}", path.display())),
+    };
+    let Some(raw) = read_independent(store, &base)? else {
+        return Ok(None);
+    };
+    Ok(decode_delta(&encoded, raw, block).ok())
+}
+
+fn missing_objects(store: &Path, block: &Block) -> Result<Vec<String>, String> {
+    if have(store, block)? {
+        return Ok(Vec::new());
+    }
+    let Some(base) = block.base_block() else {
+        return Ok(vec![block.digest.clone()]);
+    };
+    let mut names = Vec::new();
+    if read_independent(store, &base)?.is_none() {
+        names.push(base.digest.clone());
+    }
+    names.push(block.delta_name(&base));
+    Ok(names)
+}
+
+fn visit_transfer_objects(
+    source: &Path,
+    receiver: &Path,
+    block: &Block,
+    mut verified: impl FnMut(&str, &[u8]) -> Result<(), String>,
+) -> Result<Vec<u8>, String> {
+    let Some(base) = block.base_block() else {
+        let encoded = read_object(source, block)?;
+        let raw = decode_object(&encoded, block)?;
+        verified(&block.digest, &encoded)?;
+        return Ok(raw);
+    };
+    let raw_base = if let Some(bytes) = read_independent(receiver, &base)? {
+        bytes
+    } else {
+        let encoded = read_object(source, &base)?;
+        let raw = decode_object(&encoded, &base)?;
+        verified(&base.digest, &encoded)?;
+        raw
+    };
+    let name = block.delta_name(&base);
+    let encoded = read_bounded(&source.join(&name), block.span.len)?;
+    let raw = decode_delta(&encoded, raw_base, block)?;
+    verified(&name, &encoded)?;
+    Ok(raw)
+}
+
 fn import_object(source: &Path, store: &Path, block: &Block) -> Result<(Vec<u8>, u64), String> {
-    let encoded = read_object(source, block)?;
-    let raw = decode_object(&encoded, block)?;
-    write_staged(&store.join(&block.digest), true, |file| {
-        file.write_all(&encoded).map_err(|err| err.to_string())
+    let mut bytes = 0;
+    let raw = visit_transfer_objects(source, store, block, |name, encoded| {
+        write_staged(&store.join(name), true, |file| {
+            file.write_all(encoded).map_err(|err| err.to_string())
+        })?;
+        bytes += encoded.len() as u64;
+        Ok(())
     })?;
-    Ok((raw, encoded.len() as u64))
+    Ok((raw, bytes))
+}
+
+fn decode_delta(encoded: &[u8], mut base: Vec<u8>, block: &Block) -> Result<Vec<u8>, String> {
+    let invalid = || format!("invalid delta object {}", block.digest);
+    if zstd::zstd_safe::find_frame_compressed_size(encoded) != Ok(encoded.len())
+        || zstd::zstd_safe::get_frame_content_size(encoded)
+            .ok()
+            .flatten()
+            != Some(block.span.len as u64)
+    {
+        return Err(invalid());
+    }
+    let delta =
+        crate::fast_paths::zstd_decompress(encoded, block.span.len).map_err(|_| invalid())?;
+    if delta.len() != block.span.len {
+        return Err(invalid());
+    }
+    for (value, mask) in base.iter_mut().zip(delta) {
+        *value ^= mask;
+    }
+    if block_digest(block.span.dtype, &base) != block.digest {
+        return Err(invalid());
+    }
+    Ok(base)
 }
 
 fn restore(
@@ -439,7 +712,7 @@ fn decode_object(object: &[u8], block: &Block) -> Result<Vec<u8>, String> {
         Some((&0, raw)) => raw.to_vec(),
         Some((&1, encoded)) => match block.span.dtype.tensor() {
             Some(dtype) => {
-                qatq::decode_qatq_exact_tensor_le_sized(encoded, dtype, block.span.len)
+                crate::decode_qatq_exact_tensor_le_sized(encoded, dtype, block.span.len)
                     .map_err(|err| format!("{}: {err}", block.digest))?
                     .bytes_le
             }
@@ -464,13 +737,30 @@ fn decode_object(object: &[u8], block: &Block) -> Result<Vec<u8>, String> {
     Ok(raw)
 }
 
-fn pack(layout: &Path, input: &Path, store: &Path, output: &Path) -> Result<String, String> {
+fn pack(
+    layout: &Path,
+    input: &Path,
+    store: &Path,
+    output: &Path,
+    base: Option<(&Path, &str)>,
+) -> Result<String, String> {
     let layout: Layout = read_json(layout, MAX_FORMAT)?;
     let expected_len = validate_layout(
         layout.version,
         &layout.identity,
         layout.spans.iter().enumerate(),
     )?;
+    let base = base
+        .map(|(path, digest)| read_manifest(path, digest, &layout.identity))
+        .transpose()?;
+    if base.as_ref().is_some_and(|base| base.version != 1) {
+        return Err("delta packing requires an independent v1 base manifest".into());
+    }
+    let bases: HashMap<_, _> = base
+        .iter()
+        .flat_map(|manifest| &manifest.blocks)
+        .map(|block| (&block.span, block))
+        .collect();
     let input = open_regular(input).map_err(|err| format!("{}: {err}", input.display()))?;
     if input.metadata().map_err(|err| err.to_string())?.len() != expected_len {
         return Err("input length does not match checkpoint layout".into());
@@ -479,20 +769,24 @@ fn pack(layout: &Path, input: &Path, store: &Path, output: &Path) -> Result<Stri
     let mut input = io::BufReader::new(input);
     let mut blocks = Vec::with_capacity(layout.spans.len());
     let mut raw = Vec::new();
+    let mut representations = HashMap::new();
     for span in layout.spans {
         raw.resize(span.len, 0);
         input
             .read_exact(&mut raw)
             .map_err(|err| format!("read checkpoint: {err}"))?;
-        let block = Block {
+        let mut block = Block {
             digest: block_digest(span.dtype, &raw),
             span,
+            base: None,
         };
-        if !have(store, &block)? {
-            let encoded = encode_object(&raw, block.span.dtype)?;
-            write_staged(&store.join(&block.digest), true, |file| {
-                file.write_all(&encoded).map_err(|err| err.to_string())
-            })?;
+        if let Some(previous) = representations.get(&block.digest) {
+            block.base = Option::<String>::clone(previous);
+        } else {
+            if !have(store, &block)? {
+                block.base = store_new_block(store, &block, &raw, bases.get(&block.span).copied())?;
+            }
+            representations.insert(block.digest.clone(), block.base.clone());
         }
         blocks.push(block);
     }
@@ -500,7 +794,11 @@ fn pack(layout: &Path, input: &Path, store: &Path, output: &Path) -> Result<Stri
         return Err("input grew while packing".into());
     }
     let manifest = Manifest {
-        version: layout.version,
+        version: if blocks.iter().any(|block| block.base.is_some()) {
+            2
+        } else {
+            1
+        },
         identity: layout.identity,
         blocks,
     };
@@ -514,12 +812,43 @@ fn pack(layout: &Path, input: &Path, store: &Path, output: &Path) -> Result<Stri
     Ok(digest(&bytes))
 }
 
+fn store_new_block(
+    store: &Path,
+    block: &Block,
+    raw: &[u8],
+    base: Option<&Block>,
+) -> Result<Option<String>, String> {
+    let ordinary = encode_object(raw, block.span.dtype)?;
+    if let Some(base) = base
+        && ordinary.len() > DELTA_MANIFEST_OVERHEAD
+        && let Some(mut residual) = read_independent(store, base)?
+    {
+        for (value, target) in residual.iter_mut().zip(raw) {
+            *value ^= target;
+        }
+        let encoded =
+            crate::fast_paths::zstd_compress(&residual, 1).map_err(|err| err.to_string())?;
+        if encoded.len() + DELTA_MANIFEST_OVERHEAD < ordinary.len() {
+            write_staged(&store.join(block.delta_name(base)), true, |file| {
+                file.write_all(&encoded).map_err(|err| err.to_string())
+            })?;
+            return Ok(Some(base.digest.clone()));
+        }
+    }
+    write_staged(&store.join(&block.digest), true, |file| {
+        file.write_all(&ordinary).map_err(|err| err.to_string())
+    })?;
+    Ok(None)
+}
+
 fn write_staged(
     path: &Path,
     replace: bool,
     write: impl FnOnce(&mut File) -> Result<(), String>,
 ) -> Result<(), String> {
-    let temp: PathBuf = super::temp_output_path(path);
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(format!(".tmp.{}", std::process::id()));
+    let temp = PathBuf::from(temp);
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

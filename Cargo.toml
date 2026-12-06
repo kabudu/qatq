@@ -34,6 +34,7 @@ include = [
     "validation/**",
     "docs/ARCHITECTURE.md",
     "docs/CHECKPOINT_V0_5.md",
+    "docs/CHECKPOINT_V0_6.md",
     "docs/oracle/**",
     "docs/CREDITS.md",
     "docs/FIXTURES.md",

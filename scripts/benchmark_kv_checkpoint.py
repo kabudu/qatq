@@ -314,16 +314,98 @@ def constrained(args, stores, identity, legacy, root, target_digest):
     return results
 
 
+def checkpoint_delta_comparison(args, stores, identity, root):
+    basis_store, basis_manifest, basis_digest, _ = stores["delta" if args.delta_base else "base"]
+    sources = {}
+    for mode in ("independent", "delta"):
+        source = root / f"{mode}-comparison-store"
+        shutil.copytree(basis_store, source, copy_function=os.link)
+        manifest = root / f"{mode}-comparison.manifest"
+        command = ("pack-delta", basis_manifest, basis_digest) if mode == "delta" else ("pack",)
+        start = time.perf_counter_ns()
+        digest, _ = run(args.qatq, "checkpoint", command[0], root / "target.json", args.target,
+                        source, manifest, *command[1:])
+        pack_ns = time.perf_counter_ns() - start
+        sources[mode] = (source, manifest, digest.decode().strip(), pack_ns)
+    expected = file_sha(args.target)
+    modes = list(sources)
+    results = {mode: [] for mode in modes}
+    for iteration in range(args.runs):
+        for mode in modes[iteration % len(modes):] + modes[:iteration % len(modes)]:
+            source, manifest, digest, pack_ns = sources[mode]
+            invocation = [manifest, digest, identity]
+            with tempfile.TemporaryDirectory(dir=root) as scratch:
+                folder = Path(scratch)
+                receiver, incoming, output = (folder / name for name in ("receiver", "incoming", "restored"))
+                shutil.copytree(basis_store, receiver, copy_function=os.link)
+                incoming.mkdir()
+                start = time.perf_counter_ns()
+                payload, _ = run(args.qatq, "checkpoint", "plan", *invocation, source, receiver)
+                plan_ns = time.perf_counter_ns() - start
+                plan = json.loads(payload)
+                delivery_start = time.perf_counter_ns()
+                received_manifest = folder / "manifest"
+                wire_bytes = None
+                if args.bwlimit:
+                    listing = folder / "objects"
+                    listing.write_text("".join(item["name"] + "\n" for item in plan["objects"]))
+                    rsh = shlex.join((sys.executable, str(Path(__file__).resolve()),
+                                      "--rsync-relay", str(args.bwlimit)))
+                    link = ("-e", rsh, "--timeout=20", "--whole-file", "--stats")
+                    stats, _ = run("rsync", *link, f"checkpoint-link:{manifest}", received_manifest)
+                    wire_bytes = rsync_bytes(stats)
+                    if plan["objects"]:
+                        stats, _ = run("rsync", *link, f"--files-from={listing}",
+                                       f"checkpoint-link:{source}/", incoming)
+                        wire_bytes += rsync_bytes(stats)
+                else:
+                    shutil.copyfile(manifest, received_manifest)
+                    for item in plan["objects"]:
+                        shutil.copyfile(source / item["name"], incoming / item["name"])
+                delivery_ns = time.perf_counter_ns() - delivery_start
+                invocation = [received_manifest, digest, identity]
+                start = time.perf_counter_ns()
+                report, peak = run(args.qatq, "checkpoint", "recover", *invocation, incoming, receiver, output, timed=True)
+                restore_ns = time.perf_counter_ns() - start
+                received_bytes = int(report.decode().split("(")[1].split()[0])
+                if received_bytes != plan["encoded_bytes"] or file_sha(output) != expected:
+                    raise RuntimeError(f"delta benchmark plan or restored bytes differ for {mode}")
+                token_ns = replay(args, output)
+                local_output = folder / "local-restore"
+                start = time.perf_counter_ns()
+                run(args.qatq, "checkpoint", "restore", *invocation, receiver, local_output)
+                local_restore_ns = time.perf_counter_ns() - start
+                if file_sha(local_output) != expected:
+                    raise RuntimeError(f"local restore differs for {mode}")
+                results[mode].append(dict(
+                    incremental_storage_bytes=sum(p.stat().st_size for p in source.iterdir()
+                                                  if not (basis_store / p.name).exists()) + manifest.stat().st_size,
+                    payload_bytes=received_bytes + manifest.stat().st_size,
+                    delta_objects=sum(obj["name"].endswith(".delta") for obj in plan["objects"]),
+                    reusable_blocks=plan["reusable_blocks"], pack_ns=pack_ns, plan_ns=plan_ns,
+                    recover_ns=restore_ns, local_restore_ns=local_restore_ns,
+                    delivery_ns=delivery_ns, wire_bytes=wire_bytes,
+                    transfer_and_recover_ns=delivery_ns + restore_ns,
+                    recover_peak_rss_bytes=peak, replay_first_token_ns=token_ns,
+                ))
+    return results
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ("qatq", "legacy", "replay", "model", "base", "target", "prompt", "tokens", "output"):
+    for name in ("qatq", "replay", "model", "base", "target", "prompt", "tokens", "output"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--legacy", type=Path, help="required for the complete v0.5 comparison")
+    p.add_argument("--checkpoint-delta-only", action="store_true",
+                   help="compare v1 and v2 objects against the same verified warm receiver")
     p.add_argument("--model-sha256", required=True)
     p.add_argument("--delta-base", type=Path)
     p.add_argument("--bwlimit", type=int, default=0, help="additional rsync-batched tests at KiB/s")
     p.add_argument("--dtype", choices=("f16", "bf16"), required=True)
     p.add_argument("--runs", type=int, default=5)
     args = p.parse_args()
+    if not args.checkpoint_delta_only and args.legacy is None:
+        p.error("--legacy is required without --checkpoint-delta-only")
     if args.bwlimit < 0:
         p.error("--bwlimit must be nonnegative")
     if args.runs < 1:
@@ -331,6 +413,13 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.output.resolve().parent) as scratch:
         root = Path(scratch)
         stores, identity = setup(args, root)
+        if args.checkpoint_delta_only:
+            comparison = checkpoint_delta_comparison(args, stores, identity, root)
+            args.output.write_text(json.dumps(dict(
+                model_sha256=args.model_sha256, dtype=args.dtype, raw_bytes=args.target.stat().st_size,
+                runs=args.runs, samples=comparison,
+            ), indent=2) + "\n")
+            return
         legacy = root / "full.qatc"
         run(args.legacy, "encode-chunked", "--max-values-per-chunk", "65536", args.target, legacy)
         target_digest = file_sha(args.target)

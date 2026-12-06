@@ -2,6 +2,9 @@ use std::fmt;
 
 mod fast_paths;
 
+#[cfg(feature = "checkpoint")]
+pub mod checkpoint;
+
 #[cfg(feature = "oracle")]
 pub mod oracle;
 

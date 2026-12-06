@@ -4,6 +4,11 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+### Added
+
+- Added opt-in exact checkpoint deltas against verified, independently stored base blocks.
+- Added Rust and CLI checkpoint transfer planning with validated object names and encoded byte counts.
+
 ## 0.5.0 - 2026-12-01
 
 ### Added

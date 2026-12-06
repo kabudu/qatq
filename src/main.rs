@@ -1,6 +1,3 @@
-#[cfg(feature = "checkpoint")]
-mod checkpoint;
-
 use std::{
     env, fs,
     io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write},
@@ -38,7 +35,7 @@ fn run() -> Result<(), String> {
         Some("encode-chunked") => encode_chunked_command(&args[2..]),
         Some("decode") => decode_command(&args[2..]),
         #[cfg(feature = "checkpoint")]
-        Some("checkpoint") => checkpoint::run(&args[2..]),
+        Some("checkpoint") => qatq::checkpoint::run_cli(&args[2..]),
         Some("fixture") => fixture_command(&args[2..]),
         _ => {
             print_usage();
