@@ -3,10 +3,10 @@
 ## v0.6.0 implementation checklist
 
 - [x] Define a portable archive for a series of exact checkpoints with one compatibility identity.
-- [ ] Deduplicate content and compare bounded one-hop bases from earlier snapshots.
-- [ ] Add indexed listing, verification, block reads, full restore and checkpoint export.
-- [ ] Test malformed indexes, payload corruption, atomicity and v0.5 interoperability.
-- [ ] Measure archive size and read/restore behaviour with real captured state.
+- [x] Deduplicate content and compare bounded one-hop bases from earlier snapshots.
+- [x] Add indexed listing, verification, block reads, full restore and checkpoint export.
+- [x] Test malformed indexes, payload corruption, atomicity and v0.5 interoperability.
+- [x] Measure archive size and read/restore behaviour with real captured state.
 
 The archive stores immutable snapshots and can be created from verified v1 or
 v2 checkpoint manifests. Each archive has one model, runtime, position
@@ -72,3 +72,30 @@ Each archive can contain up to 256 snapshots, 65,536 span records in total,
 1 MiB of decoded data per object, and a 16 MiB index. The packer and readers
 keep only a bounded number of object buffers in memory. An individual block
 read fetches one object and at most its independent base.
+
+
+## Measured archive comparison
+
+On Apple M4, three real Qwen2.5 0.5B Instruct snapshots per dtype were packed
+into a deduplicated independent archive and a delta-capable archive. The
+snapshots are the base, the same-length alternate and the edited target from
+the [checkpoint comparison](CHECKPOINT_V0_6.md#measured-comparison).
+Each mode was measured five times. Reads in both modes used the same
+8,172-byte block of the edited snapshot.
+
+| Dtype | Independent archive | Delta archive | Selected read, delta median | Full restore, delta median |
+| --- | ---: | ---: | ---: | ---: |
+| f16 | 5,846,852 bytes | 5,624,125 bytes | 13.3 ms | 181.8 ms |
+| bf16 | 4,735,629 bytes | 4,554,919 bytes | 10.8 ms | 182.0 ms |
+
+The deltas saved a further 3.8% after identical blocks were deduplicated.
+Each archive held 867 distinct objects and the delta modes encoded 49 of
+those against earlier bases. The timings are local CLI medians and include
+process startup, index authentication and output publication.
+
+Both archives restored the edited snapshot byte for byte and matched 16
+continuation tokens. The published QATQ v0.5.0 macOS binary independently
+restored the portable export for both dtypes. With the alternate snapshot
+already at the receiver, the delta exports requested 49 objects totalling
+86,228 f16 or 69,925 bf16 encoded bytes, excluding manifests and framing.
+See the [machine-readable results](../validation/checkpoint-v0.6.0/archive-results.json).

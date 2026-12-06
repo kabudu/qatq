@@ -1,0 +1,217 @@
+{
+  "model": "Qwen2.5 0.5B Instruct Q4_K_M",
+  "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+  "runtime": "llama.cpp@7992aa7c8e21ea2eb7a5e4802da56eec7b376036",
+  "hardware": "Apple M4",
+  "source_revision": "c535b70df92b3ab9ac8591b0315701cfde54da7c",
+  "cases": {
+    "f16": {
+      "raw_snapshot_bytes": 6263340,
+      "snapshots": 3,
+      "portable_export_restored_by_v0_5_0": true,
+      "token_ids_matched": 16,
+      "warm_export_required_objects": 49,
+      "warm_export_encoded_bytes": 86228,
+      "measurements": {
+        "independent": [
+          {
+            "archive_bytes": 5846852,
+            "unique_objects": 867,
+            "delta_objects": 0,
+            "selected_block_bytes": 8172,
+            "pack_ns": 67685792,
+            "read_ns": 4027292,
+            "restore_ns": 24387750
+          },
+          {
+            "archive_bytes": 5846852,
+            "unique_objects": 867,
+            "delta_objects": 0,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1923369209,
+            "read_ns": 18232000,
+            "restore_ns": 204627875
+          },
+          {
+            "archive_bytes": 5846852,
+            "unique_objects": 867,
+            "delta_objects": 0,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1451220250,
+            "read_ns": 14705750,
+            "restore_ns": 223846833
+          },
+          {
+            "archive_bytes": 5846852,
+            "unique_objects": 867,
+            "delta_objects": 0,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1264647666,
+            "read_ns": 11570375,
+            "restore_ns": 172559791
+          },
+          {
+            "archive_bytes": 5846852,
+            "unique_objects": 867,
+            "delta_objects": 0,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1186375625,
+            "read_ns": 6639750,
+            "restore_ns": 129583791
+          }
+        ],
+        "delta": [
+          {
+            "archive_bytes": 5624125,
+            "unique_objects": 867,
+            "delta_objects": 49,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1583746917,
+            "read_ns": 9273917,
+            "restore_ns": 189806708
+          },
+          {
+            "archive_bytes": 5624125,
+            "unique_objects": 867,
+            "delta_objects": 49,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1216173500,
+            "read_ns": 11511459,
+            "restore_ns": 181188333
+          },
+          {
+            "archive_bytes": 5624125,
+            "unique_objects": 867,
+            "delta_objects": 49,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1034239792,
+            "read_ns": 13245541,
+            "restore_ns": 173950000
+          },
+          {
+            "archive_bytes": 5624125,
+            "unique_objects": 867,
+            "delta_objects": 49,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1481033667,
+            "read_ns": 17109083,
+            "restore_ns": 181759916
+          },
+          {
+            "archive_bytes": 5624125,
+            "unique_objects": 867,
+            "delta_objects": 49,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1015340708,
+            "read_ns": 15284208,
+            "restore_ns": 200315083
+          }
+        ]
+      }
+    },
+    "bf16": {
+      "raw_snapshot_bytes": 6263340,
+      "snapshots": 3,
+      "portable_export_restored_by_v0_5_0": true,
+      "token_ids_matched": 16,
+      "warm_export_required_objects": 49,
+      "warm_export_encoded_bytes": 69925,
+      "measurements": {
+        "independent": [
+          {
+            "archive_bytes": 4735629,
+            "unique_objects": 867,
+            "delta_objects": 0,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1115513291,
+            "read_ns": 11072291,
+            "restore_ns": 197577667
+          },
+          {
+            "archive_bytes": 4735629,
+            "unique_objects": 867,
+            "delta_objects": 0,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1440451458,
+            "read_ns": 13017542,
+            "restore_ns": 201004584
+          },
+          {
+            "archive_bytes": 4735629,
+            "unique_objects": 867,
+            "delta_objects": 0,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1333761250,
+            "read_ns": 6918792,
+            "restore_ns": 168341417
+          },
+          {
+            "archive_bytes": 4735629,
+            "unique_objects": 867,
+            "delta_objects": 0,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1430853167,
+            "read_ns": 10377375,
+            "restore_ns": 190249292
+          },
+          {
+            "archive_bytes": 4735629,
+            "unique_objects": 867,
+            "delta_objects": 0,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1393824416,
+            "read_ns": 12066333,
+            "restore_ns": 165367042
+          }
+        ],
+        "delta": [
+          {
+            "archive_bytes": 4554919,
+            "unique_objects": 867,
+            "delta_objects": 49,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1341757500,
+            "read_ns": 10772833,
+            "restore_ns": 181978375
+          },
+          {
+            "archive_bytes": 4554919,
+            "unique_objects": 867,
+            "delta_objects": 49,
+            "selected_block_bytes": 8172,
+            "pack_ns": 763432417,
+            "read_ns": 13195917,
+            "restore_ns": 205064416
+          },
+          {
+            "archive_bytes": 4554919,
+            "unique_objects": 867,
+            "delta_objects": 49,
+            "selected_block_bytes": 8172,
+            "pack_ns": 1196828084,
+            "read_ns": 9347167,
+            "restore_ns": 103639042
+          },
+          {
+            "archive_bytes": 4554919,
+            "unique_objects": 867,
+            "delta_objects": 49,
+            "selected_block_bytes": 8172,
+            "pack_ns": 859542208,
+            "read_ns": 13592292,
+            "restore_ns": 187786375
+          },
+          {
+            "archive_bytes": 4554919,
+            "unique_objects": 867,
+            "delta_objects": 49,
+            "selected_block_bytes": 8172,
+            "pack_ns": 637371208,
+            "read_ns": 7277375,
+            "restore_ns": 142705500
+          }
+        ]
+      }
+    }
+  }
+}
