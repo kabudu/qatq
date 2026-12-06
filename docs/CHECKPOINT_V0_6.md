@@ -6,7 +6,7 @@
 - [x] Verify interrupted recovery, corruption rejection, compatibility and resource bounds.
 - [x] Compare stored and transferred bytes and restore costs against v0.5.0.
 - [x] Validate the checkpoint path through PermeantOS transport and orchestration in a local A/B.
-- [ ] Validate the production PermeantOS runtime integration before publishing a release.
+- [x] Validate the production PermeantOS runtime integration before publishing a release.
 
 QATQ owns the checkpoint representation, verification and restore. The caller
 supplies the transport and coordinates the runtime. An opt-in v2 manifest can
@@ -121,3 +121,15 @@ before its dependent delta arrives.
 See the [local A/B results](../validation/checkpoint-v0.6.0/permeantos-ab.json).
 Validate the production PermeantOS runtime and transport path before publishing
 the release.
+
+
+## Production PermeantOS comparison
+
+On 6 December 2026, both trials migrated a frozen 512-token Qwen2.5-0.5B-Instruct checkpoint from MLX to vLLM 0.23.0 on separate AWS g4dn.xlarge targets over PermeantOS WSS/mTLS. Both endpoints began with the same earlier checkpoint. The target verified identical restored KV bytes and reused 496 prefix tokens. Both migrations committed and reproduced all 16 continuation tokens from MLX and a fresh vLLM baseline.
+
+| Checkpoint format | Checkpoint frame bytes | Transfer and recovery | Migration total |
+| --- | ---: | ---: | ---: |
+| v1 independent objects | 1,797,696 | 2.528 s | 15.134 s |
+| v2 deltas | 150,073 | 2.261 s | 14.878 s |
+
+The delta trial sent 48 deltas and reduced checkpoint frame bytes by 91.7%. Frame counts include the manifest and PermeantOS binary frame headers. Seed transfer and WSS/TLS overhead are outside those counts. Timing values are single observations on separate targets for this workload. [PermeantOS runner and reproduction instructions](https://github.com/kabudu/permeant-os/pull/57).
