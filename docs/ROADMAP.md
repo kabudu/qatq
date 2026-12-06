@@ -159,3 +159,6 @@ runtime replay, performance and release evidence required for this milestone.
 
 See the [implementation plan](CHECKPOINT_V0_6.md) for compatibility, validation,
 and evidence requirements.
+
+See [indexed checkpoint archives](CHECKPOINT_ARCHIVES.md) for the separate
+storage and selective restore implementation.

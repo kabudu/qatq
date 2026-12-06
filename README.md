@@ -179,7 +179,8 @@ independently addressable blocks. See the
 [checkpoint guide](docs/CHECKPOINT_V0_5.md) and the
 [pinned llama.cpp example](adapters/llama-cpp/README.md). The upcoming
 [checkpoint delta workflow](docs/CHECKPOINT_V0_6.md) describes opt-in delta
-packing and exact transfer planning.
+packing and exact transfer planning. [Indexed checkpoint archives](docs/CHECKPOINT_ARCHIVES.md)
+store and restore a series of snapshots through one file.
 
 Detailed fixture, benchmark, release, and integration commands live in the
 linked documentation rather than on this front page.
