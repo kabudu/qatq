@@ -306,17 +306,18 @@ pub fn plan_transfer(
             plan.reusable_blocks += 1;
             continue;
         }
-        let (_, objects) = transfer_objects(source, receiver, block).map_err(PlanError)?;
-        for (name, bytes) in objects {
-            if seen.insert(name.clone()) {
+        visit_transfer_objects(source, receiver, block, |name, bytes| {
+            if seen.insert(name.to_owned()) {
                 let encoded_bytes = bytes.len() as u64;
                 plan.encoded_bytes += encoded_bytes;
                 plan.objects.push(TransferObject {
-                    name,
+                    name: name.to_owned(),
                     encoded_bytes,
                 });
             }
-        }
+            Ok(())
+        })
+        .map_err(PlanError)?;
     }
     Ok(plan)
 }
@@ -608,43 +609,42 @@ fn missing_objects(store: &Path, block: &Block) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-type EncodedObjects = Vec<(String, Vec<u8>)>;
-
-fn transfer_objects(
+fn visit_transfer_objects(
     source: &Path,
     receiver: &Path,
     block: &Block,
-) -> Result<(Vec<u8>, EncodedObjects), String> {
+    mut verified: impl FnMut(&str, &[u8]) -> Result<(), String>,
+) -> Result<Vec<u8>, String> {
     let Some(base) = block.base_block() else {
         let encoded = read_object(source, block)?;
         let raw = decode_object(&encoded, block)?;
-        return Ok((raw, vec![(block.digest.clone(), encoded)]));
+        verified(&block.digest, &encoded)?;
+        return Ok(raw);
     };
-    let mut objects = Vec::new();
     let raw_base = if let Some(bytes) = read_independent(receiver, &base)? {
         bytes
     } else {
         let encoded = read_object(source, &base)?;
         let raw = decode_object(&encoded, &base)?;
-        objects.push((base.digest.clone(), encoded));
+        verified(&base.digest, &encoded)?;
         raw
     };
     let name = block.delta_name(&base);
     let encoded = read_bounded(&source.join(&name), block.span.len)?;
     let raw = decode_delta(&encoded, raw_base, block)?;
-    objects.push((name, encoded));
-    Ok((raw, objects))
+    verified(&name, &encoded)?;
+    Ok(raw)
 }
 
 fn import_object(source: &Path, store: &Path, block: &Block) -> Result<(Vec<u8>, u64), String> {
-    let (raw, objects) = transfer_objects(source, store, block)?;
     let mut bytes = 0;
-    for (name, encoded) in objects {
+    let raw = visit_transfer_objects(source, store, block, |name, encoded| {
         write_staged(&store.join(name), true, |file| {
-            file.write_all(&encoded).map_err(|err| err.to_string())
+            file.write_all(encoded).map_err(|err| err.to_string())
         })?;
         bytes += encoded.len() as u64;
-    }
+        Ok(())
+    })?;
     Ok((raw, bytes))
 }
 

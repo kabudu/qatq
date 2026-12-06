@@ -531,3 +531,71 @@ fn random_bytes(mut seed: u32, length: usize) -> Vec<u8> {
         })
         .collect()
 }
+
+#[test]
+fn cold_retry_keeps_verified_base_when_delta_has_not_arrived() {
+    let f = Fixture::new();
+    let original = random_bytes(418, 32_768);
+    let base = f.pack(&original, &[span("k", original.len(), "bf16")], "base");
+    let mut changed = original;
+    changed[127] ^= 128;
+    f.put("input", &changed);
+    let digest = pass(f.run(&[
+        "pack-delta",
+        "layout.json",
+        "input",
+        "src",
+        "delta",
+        "base",
+        &base,
+    ]));
+    let digest = digest.trim();
+    let names = pass(f.run(&["missing", "delta", digest, "id.json", "receiver"]));
+    let names: Vec<_> = names.lines().collect();
+    let [base_name, delta_name] = names.as_slice() else {
+        panic!("expected one base and one delta");
+    };
+    fs::create_dir(f.0.join("incoming")).unwrap();
+    f.put(
+        format!("incoming/{base_name}"),
+        f.get(format!("src/{base_name}")),
+    );
+    for receiver in ["pull-store", "recover-store"] {
+        let mut args = vec![
+            if receiver == "pull-store" {
+                "pull"
+            } else {
+                "recover"
+            },
+            "delta",
+            digest,
+            "id.json",
+            "incoming",
+            receiver,
+        ];
+        if receiver == "recover-store" {
+            args.push("restored");
+        }
+        fail(f.run(&args), delta_name);
+        assert!(!f.0.join("restored").exists());
+        assert_eq!(
+            pass(f.run(&["missing", "delta", digest, "id.json", receiver])).trim(),
+            *delta_name
+        );
+    }
+    fs::remove_file(f.0.join("incoming").join(base_name)).unwrap();
+    f.put(
+        format!("incoming/{delta_name}"),
+        f.get(format!("src/{delta_name}")),
+    );
+    pass(f.run(&[
+        "recover",
+        "delta",
+        digest,
+        "id.json",
+        "incoming",
+        "recover-store",
+        "restored",
+    ]));
+    assert_eq!(f.get("restored"), changed);
+}
