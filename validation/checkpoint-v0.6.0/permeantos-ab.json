@@ -1,0 +1,749 @@
+{
+  "qatq": "b3770759e1d97ed1b5274e51c3b8718238e3ad50",
+  "permeantos": "04ebcfd1a395f05387fa4fc75185c21f51c1d1c2",
+  "source": "pinned llama.cpp native sequence capture on Apple M4",
+  "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+  "transport": "PermeantOS PMT1 frames over paced loopback TCP and PermeantOS migration state machine",
+  "cases": {
+    "f16": {
+      "sender_pack_ns_single_observation": {
+        "v1": 54589625,
+        "v2": 54543125
+      },
+      "measurements_bytes_per_sec": {
+        "1048576": {
+          "v1": [
+            {
+              "delta_objects": 0,
+              "first_token_ns": 1045775667,
+              "migration": "Committed",
+              "object_bytes": 309491,
+              "objects": 49,
+              "plan_ns": 30728458,
+              "recover_ns": 42729417,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 471214208,
+              "wire_bytes": 447237,
+              "wire_ns": 428483792,
+              "peak_rss_bytes": 763199488
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 914273625,
+              "migration": "Committed",
+              "object_bytes": 309491,
+              "objects": 49,
+              "plan_ns": 27475583,
+              "recover_ns": 49952542,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 478523833,
+              "wire_bytes": 447237,
+              "wire_ns": 428570417,
+              "peak_rss_bytes": 770211840
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 761759667,
+              "migration": "Committed",
+              "object_bytes": 309491,
+              "objects": 49,
+              "plan_ns": 27739000,
+              "recover_ns": 40316375,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 467796500,
+              "wire_bytes": 447237,
+              "wire_ns": 427479500,
+              "peak_rss_bytes": 767279104
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 804878791,
+              "migration": "Committed",
+              "object_bytes": 309491,
+              "objects": 49,
+              "plan_ns": 28422417,
+              "recover_ns": 45946708,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 474690458,
+              "wire_bytes": 447237,
+              "wire_ns": 428742458,
+              "peak_rss_bytes": 770048000
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 1398961667,
+              "migration": "Committed",
+              "object_bytes": 309491,
+              "objects": 49,
+              "plan_ns": 45950209,
+              "recover_ns": 97835625,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 527750417,
+              "wire_bytes": 447237,
+              "wire_ns": 429913500,
+              "peak_rss_bytes": 770129920
+            }
+          ],
+          "v2": [
+            {
+              "delta_objects": 49,
+              "first_token_ns": 549393000,
+              "migration": "Committed",
+              "object_bytes": 86228,
+              "objects": 49,
+              "plan_ns": 31874417,
+              "recover_ns": 43780333,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 262535792,
+              "wire_bytes": 227600,
+              "wire_ns": 218754625,
+              "peak_rss_bytes": 767180800
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 540968916,
+              "migration": "Committed",
+              "object_bytes": 86228,
+              "objects": 49,
+              "plan_ns": 32405917,
+              "recover_ns": 46010750,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 264291666,
+              "wire_bytes": 227600,
+              "wire_ns": 218280250,
+              "peak_rss_bytes": 767180800
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 570425834,
+              "migration": "Committed",
+              "object_bytes": 86228,
+              "objects": 49,
+              "plan_ns": 31939375,
+              "recover_ns": 41972084,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 260958125,
+              "wire_bytes": 227600,
+              "wire_ns": 218985209,
+              "peak_rss_bytes": 767279104
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 597961125,
+              "migration": "Committed",
+              "object_bytes": 86228,
+              "objects": 49,
+              "plan_ns": 28548000,
+              "recover_ns": 46458542,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 264725292,
+              "wire_bytes": 227600,
+              "wire_ns": 218266042,
+              "peak_rss_bytes": 767311872
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 528864917,
+              "migration": "Committed",
+              "object_bytes": 86228,
+              "objects": 49,
+              "plan_ns": 31248458,
+              "recover_ns": 46619208,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 264733875,
+              "wire_bytes": 227600,
+              "wire_ns": 218113875,
+              "peak_rss_bytes": 767229952
+            }
+          ]
+        },
+        "10485760": {
+          "v1": [
+            {
+              "delta_objects": 0,
+              "first_token_ns": 335805416,
+              "migration": "Committed",
+              "object_bytes": 309491,
+              "objects": 49,
+              "plan_ns": 26904583,
+              "recover_ns": 35278875,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 79028083,
+              "wire_bytes": 447237,
+              "wire_ns": 43748625,
+              "peak_rss_bytes": 767328256
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 344020542,
+              "migration": "Committed",
+              "object_bytes": 309491,
+              "objects": 49,
+              "plan_ns": 28689583,
+              "recover_ns": 40952375,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 84275709,
+              "wire_bytes": 447237,
+              "wire_ns": 43322417,
+              "peak_rss_bytes": 767180800
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 339286250,
+              "migration": "Committed",
+              "object_bytes": 309491,
+              "objects": 49,
+              "plan_ns": 25896042,
+              "recover_ns": 37776250,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 81591042,
+              "wire_bytes": 447237,
+              "wire_ns": 43814334,
+              "peak_rss_bytes": 767180800
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 462818750,
+              "migration": "Committed",
+              "object_bytes": 309491,
+              "objects": 49,
+              "plan_ns": 33365292,
+              "recover_ns": 45743209,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 90111208,
+              "wire_bytes": 447237,
+              "wire_ns": 44367292,
+              "peak_rss_bytes": 767852544
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 423376083,
+              "migration": "Committed",
+              "object_bytes": 309491,
+              "objects": 49,
+              "plan_ns": 28785792,
+              "recover_ns": 43656459,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 87385625,
+              "wire_bytes": 447237,
+              "wire_ns": 43728500,
+              "peak_rss_bytes": 768147456
+            }
+          ],
+          "v2": [
+            {
+              "delta_objects": 49,
+              "first_token_ns": 393314000,
+              "migration": "Committed",
+              "object_bytes": 86228,
+              "objects": 49,
+              "plan_ns": 34905166,
+              "recover_ns": 42878458,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 65445916,
+              "wire_bytes": 227600,
+              "wire_ns": 22566958,
+              "peak_rss_bytes": 767213568
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 354312708,
+              "migration": "Committed",
+              "object_bytes": 86228,
+              "objects": 49,
+              "plan_ns": 39034167,
+              "recover_ns": 40333375,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 63770542,
+              "wire_bytes": 227600,
+              "wire_ns": 23436208,
+              "peak_rss_bytes": 767213568
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 313646250,
+              "migration": "Committed",
+              "object_bytes": 86228,
+              "objects": 49,
+              "plan_ns": 27007666,
+              "recover_ns": 37897500,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 60158875,
+              "wire_bytes": 227600,
+              "wire_ns": 22261042,
+              "peak_rss_bytes": 767377408
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 418161709,
+              "migration": "Committed",
+              "object_bytes": 86228,
+              "objects": 49,
+              "plan_ns": 29886750,
+              "recover_ns": 48838792,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 71649250,
+              "wire_bytes": 227600,
+              "wire_ns": 22809709,
+              "peak_rss_bytes": 767328256
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 369956666,
+              "migration": "Committed",
+              "object_bytes": 86228,
+              "objects": 49,
+              "plan_ns": 35662250,
+              "recover_ns": 50531166,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 76097916,
+              "wire_bytes": 227600,
+              "wire_ns": 25565833,
+              "peak_rss_bytes": 767426560
+            }
+          ]
+        }
+      },
+      "interruption": {
+        "v1": {
+          "fault": {
+            "migration": "RolledBack",
+            "missing_on_retry": 25,
+            "verified_before_retry": 24,
+            "wire_bytes": 289110,
+            "peak_rss_bytes": 7651328
+          },
+          "retry": {
+            "delta_objects": 0,
+            "first_token_ns": 646566625,
+            "migration": "Committed",
+            "object_bytes": 160712,
+            "objects": 25,
+            "plan_ns": 29387000,
+            "recover_ns": 57880625,
+            "reused": 744,
+            "tokens_matched": 16,
+            "verified_ns": 344256750,
+            "wire_bytes": 297786,
+            "wire_ns": 286374750,
+            "peak_rss_bytes": 767279104
+          }
+        },
+        "v2": {
+          "fault": {
+            "migration": "RolledBack",
+            "missing_on_retry": 25,
+            "verified_before_retry": 24,
+            "wire_bytes": 181094,
+            "peak_rss_bytes": 7782400
+          },
+          "retry": {
+            "delta_objects": 25,
+            "first_token_ns": 575303042,
+            "migration": "Committed",
+            "object_bytes": 46744,
+            "objects": 25,
+            "plan_ns": 28539208,
+            "recover_ns": 55214875,
+            "reused": 744,
+            "tokens_matched": 16,
+            "verified_ns": 234977792,
+            "wire_bytes": 187444,
+            "wire_ns": 179760708,
+            "peak_rss_bytes": 767541248
+          }
+        }
+      }
+    },
+    "bf16": {
+      "sender_pack_ns_single_observation": {
+        "v1": 40212291,
+        "v2": 41503958
+      },
+      "measurements_bytes_per_sec": {
+        "1048576": {
+          "v1": [
+            {
+              "delta_objects": 0,
+              "first_token_ns": 722949625,
+              "migration": "Committed",
+              "object_bytes": 251171,
+              "objects": 49,
+              "plan_ns": 26457709,
+              "recover_ns": 51598875,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 425918875,
+              "wire_bytes": 389687,
+              "wire_ns": 374318500,
+              "peak_rss_bytes": 767524864
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 701708916,
+              "migration": "Committed",
+              "object_bytes": 251171,
+              "objects": 49,
+              "plan_ns": 27397000,
+              "recover_ns": 60359417,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 434232250,
+              "wire_bytes": 389687,
+              "wire_ns": 373871291,
+              "peak_rss_bytes": 767541248
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 704641084,
+              "migration": "Committed",
+              "object_bytes": 251171,
+              "objects": 49,
+              "plan_ns": 26591917,
+              "recover_ns": 58417417,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 432414459,
+              "wire_bytes": 389687,
+              "wire_ns": 373995667,
+              "peak_rss_bytes": 767164416
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 684169709,
+              "migration": "Committed",
+              "object_bytes": 251171,
+              "objects": 49,
+              "plan_ns": 26467291,
+              "recover_ns": 48993834,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 423206750,
+              "wire_bytes": 389687,
+              "wire_ns": 374211834,
+              "peak_rss_bytes": 767311872
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 689565250,
+              "migration": "Committed",
+              "object_bytes": 251171,
+              "objects": 49,
+              "plan_ns": 26909916,
+              "recover_ns": 50078000,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 423846417,
+              "wire_bytes": 389687,
+              "wire_ns": 373767125,
+              "peak_rss_bytes": 767295488
+            }
+          ],
+          "v2": [
+            {
+              "delta_objects": 49,
+              "first_token_ns": 559583334,
+              "migration": "Committed",
+              "object_bytes": 69925,
+              "objects": 49,
+              "plan_ns": 46123167,
+              "recover_ns": 57965084,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 261772917,
+              "wire_bytes": 212067,
+              "wire_ns": 203806209,
+              "peak_rss_bytes": 767377408
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 535989250,
+              "migration": "Committed",
+              "object_bytes": 69925,
+              "objects": 49,
+              "plan_ns": 29242375,
+              "recover_ns": 64580125,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 267797959,
+              "wire_bytes": 212067,
+              "wire_ns": 203216292,
+              "peak_rss_bytes": 767279104
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 514747792,
+              "migration": "Committed",
+              "object_bytes": 69925,
+              "objects": 49,
+              "plan_ns": 28784042,
+              "recover_ns": 52704500,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 256849959,
+              "wire_bytes": 212067,
+              "wire_ns": 204144417,
+              "peak_rss_bytes": 767918080
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 523613500,
+              "migration": "Committed",
+              "object_bytes": 69925,
+              "objects": 49,
+              "plan_ns": 27779084,
+              "recover_ns": 57964792,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 261756500,
+              "wire_bytes": 212067,
+              "wire_ns": 203790292,
+              "peak_rss_bytes": 767459328
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 518578750,
+              "migration": "Committed",
+              "object_bytes": 69925,
+              "objects": 49,
+              "plan_ns": 28045833,
+              "recover_ns": 58087042,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 261356791,
+              "wire_bytes": 212067,
+              "wire_ns": 203268000,
+              "peak_rss_bytes": 767672320
+            }
+          ]
+        },
+        "10485760": {
+          "v1": [
+            {
+              "delta_objects": 0,
+              "first_token_ns": 327277500,
+              "migration": "Committed",
+              "object_bytes": 251171,
+              "objects": 49,
+              "plan_ns": 26530875,
+              "recover_ns": 35634167,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 73345209,
+              "wire_bytes": 389687,
+              "wire_ns": 37710584,
+              "peak_rss_bytes": 767311872
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 331069333,
+              "migration": "Committed",
+              "object_bytes": 251171,
+              "objects": 49,
+              "plan_ns": 26944125,
+              "recover_ns": 37669458,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 76558708,
+              "wire_bytes": 389687,
+              "wire_ns": 38888541,
+              "peak_rss_bytes": 767393792
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 336385375,
+              "migration": "Committed",
+              "object_bytes": 251171,
+              "objects": 49,
+              "plan_ns": 27402084,
+              "recover_ns": 39768625,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 77413209,
+              "wire_bytes": 389687,
+              "wire_ns": 37644209,
+              "peak_rss_bytes": 767459328
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 337413000,
+              "migration": "Committed",
+              "object_bytes": 251171,
+              "objects": 49,
+              "plan_ns": 27877083,
+              "recover_ns": 37174458,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 76046667,
+              "wire_bytes": 389687,
+              "wire_ns": 38871459,
+              "peak_rss_bytes": 767524864
+            },
+            {
+              "delta_objects": 0,
+              "first_token_ns": 334431375,
+              "migration": "Committed",
+              "object_bytes": 251171,
+              "objects": 49,
+              "plan_ns": 27884750,
+              "recover_ns": 35506625,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 74344542,
+              "wire_bytes": 389687,
+              "wire_ns": 38837209,
+              "peak_rss_bytes": 767442944
+            }
+          ],
+          "v2": [
+            {
+              "delta_objects": 49,
+              "first_token_ns": 316464792,
+              "migration": "Committed",
+              "object_bytes": 69925,
+              "objects": 49,
+              "plan_ns": 27940625,
+              "recover_ns": 37224167,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 59298792,
+              "wire_bytes": 212067,
+              "wire_ns": 22074250,
+              "peak_rss_bytes": 767344640
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 318057167,
+              "migration": "Committed",
+              "object_bytes": 69925,
+              "objects": 49,
+              "plan_ns": 29136667,
+              "recover_ns": 37821917,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 59435208,
+              "wire_bytes": 212067,
+              "wire_ns": 21612542,
+              "peak_rss_bytes": 767279104
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 315751125,
+              "migration": "Committed",
+              "object_bytes": 69925,
+              "objects": 49,
+              "plan_ns": 27659542,
+              "recover_ns": 37253750,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 59607000,
+              "wire_bytes": 212067,
+              "wire_ns": 22352958,
+              "peak_rss_bytes": 767246336
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 323242458,
+              "migration": "Committed",
+              "object_bytes": 69925,
+              "objects": 49,
+              "plan_ns": 28731125,
+              "recover_ns": 37475041,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 58742958,
+              "wire_bytes": 212067,
+              "wire_ns": 21267291,
+              "peak_rss_bytes": 767393792
+            },
+            {
+              "delta_objects": 49,
+              "first_token_ns": 315828042,
+              "migration": "Committed",
+              "object_bytes": 69925,
+              "objects": 49,
+              "plan_ns": 28049041,
+              "recover_ns": 38322250,
+              "reused": 720,
+              "tokens_matched": 16,
+              "verified_ns": 60225292,
+              "wire_bytes": 212067,
+              "wire_ns": 21902625,
+              "peak_rss_bytes": 768049152
+            }
+          ]
+        }
+      },
+      "interruption": {
+        "v1": {
+          "fault": {
+            "migration": "RolledBack",
+            "missing_on_retry": 25,
+            "verified_before_retry": 24,
+            "wire_bytes": 260802,
+            "peak_rss_bytes": 7716864
+          },
+          "retry": {
+            "delta_objects": 0,
+            "first_token_ns": 589366375,
+            "migration": "Committed",
+            "object_bytes": 130815,
+            "objects": 25,
+            "plan_ns": 32936792,
+            "recover_ns": 49663958,
+            "reused": 744,
+            "tokens_matched": 16,
+            "verified_ns": 307582917,
+            "wire_bytes": 268659,
+            "wire_ns": 257917542,
+            "peak_rss_bytes": 767361024
+          }
+        },
+        "v2": {
+          "fault": {
+            "migration": "RolledBack",
+            "missing_on_retry": 25,
+            "verified_before_retry": 24,
+            "wire_bytes": 173812,
+            "peak_rss_bytes": 7749632
+          },
+          "retry": {
+            "delta_objects": 25,
+            "first_token_ns": 479828625,
+            "migration": "Committed",
+            "object_bytes": 38315,
+            "objects": 25,
+            "plan_ns": 30883542,
+            "recover_ns": 39119334,
+            "reused": 744,
+            "tokens_matched": 16,
+            "verified_ns": 212024500,
+            "wire_bytes": 179785,
+            "wire_ns": 172904000,
+            "peak_rss_bytes": 768786432
+          }
+        }
+      }
+    }
+  }
+}

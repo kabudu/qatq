@@ -5,7 +5,8 @@
 - [x] Add a transport-independent Rust and CLI plan with verified reuse and byte counts.
 - [x] Verify interrupted recovery, corruption rejection, compatibility and resource bounds.
 - [x] Compare stored and transferred bytes and restore costs against v0.5.0.
-- [ ] Validate the resulting checkpoint path in a PermeantOS migration before publishing a release.
+- [x] Validate the checkpoint path through PermeantOS transport and orchestration in a local A/B.
+- [ ] Validate the production PermeantOS runtime integration before publishing a release.
 
 QATQ owns the checkpoint representation, verification and restore. The caller
 supplies the transport and coordinates the runtime. An opt-in v2 manifest can
@@ -106,8 +107,17 @@ v0.5.0 macOS binary and the candidate separately produced identical v1
 manifests and objects for the real f16 checkpoint and restored each other's
 output. See the [machine-readable results](../validation/checkpoint-v0.6.0/results.json).
 
-The next release validation step is a PermeantOS migration A/B with the same
-captured state, runtime configuration and transport. Compare v1 and v2
-sender bytes, encode and restore CPU, memory, and time to the first resumed
-token. Verify both reconstructed bytes and continuation, and exercise
-interruption and retry on the integration path.
+## PermeantOS integration A/B
+
+The test harness used PermeantOS PMT1 framing over paced loopback TCP and its
+migration state machine. It transferred real pinned llama.cpp native sequence
+checkpoints between isolated sender and receiver stores. At both 1 and
+10 MiB/s, all 40 measured transfers committed with byte-exact state and
+matching 16-token continuations. Four interrupted warm trials rolled back
+and committed on retry with the completed 24 blocks retained. The candidate
+also keeps a newly verified independent base when a cold transfer stops
+before its dependent delta arrives.
+
+See the [local A/B results](../validation/checkpoint-v0.6.0/permeantos-ab.json).
+Validate the production PermeantOS runtime and transport path before publishing
+the release.
