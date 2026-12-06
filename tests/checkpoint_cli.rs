@@ -290,3 +290,244 @@ fn refuses_symlink_objects_and_makes_private_files() {
     );
     assert!(fs::read_dir(f.0.join("dest")).unwrap().next().is_none());
 }
+
+#[test]
+fn delta_plan_and_transfer_work_with_warm_and_cold_receivers() {
+    let f = Fixture::new();
+    let a = random_bytes(17, 16_384);
+    let b = random_bytes(29, 16_384);
+    let spans = [span("k", a.len(), "bf16"), span("v", b.len(), "f16")];
+    let previous = f.pack(&[a.clone(), b.clone()].concat(), &spans, "base");
+    let a_id = manifest_block(&f, "base", 0)["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b_id = manifest_block(&f, "base", 1)["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut a_changed = a.clone();
+    a_changed[10] ^= 127;
+    let mut b_changed = b.clone();
+    b_changed[1111] ^= 63;
+    let expected = [a_changed, b_changed].concat();
+    f.put("input", &expected);
+    let delta = pass(f.run(&[
+        "pack-delta",
+        "layout.json",
+        "input",
+        "src",
+        "delta",
+        "base",
+        &previous,
+    ]));
+    let delta = delta.trim();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&f.get("delta")).unwrap()["version"],
+        2
+    );
+    let first = manifest_block(&f, "delta", 0);
+    let second = manifest_block(&f, "delta", 1);
+    assert_eq!(first["base"], a_id);
+    assert_eq!(second["base"], b_id);
+    let a_delta = format!("{}.{a_id}.delta", first["digest"].as_str().unwrap());
+    let b_delta = format!("{}.{b_id}.delta", second["digest"].as_str().unwrap());
+    assert!(
+        !f.0.join("src")
+            .join(first["digest"].as_str().unwrap())
+            .exists()
+    );
+
+    fs::create_dir(f.0.join("warm")).unwrap();
+    for id in [&a_id, &b_id] {
+        let name = format!("src/{id}");
+        f.put(format!("warm/{id}"), f.get(name));
+    }
+    let warm = qatq::checkpoint::plan_transfer(
+        &f.0.join("delta"),
+        delta,
+        &f.0.join("id.json"),
+        &f.0.join("src"),
+        &f.0.join("warm"),
+    )
+    .unwrap();
+    let cold: Value = serde_json::from_str(&pass(
+        f.run(&["plan", "delta", delta, "id.json", "src", "cold"]),
+    ))
+    .unwrap();
+    let warm_names: Vec<_> = warm
+        .objects
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(warm_names, [&a_delta, &b_delta]);
+    let cold_names: Vec<_> = cold["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(cold_names, [&a_id, &a_delta, &b_id, &b_delta]);
+    assert_eq!(
+        pass(f.run(&["missing", "delta", delta, "id.json", "cold"]))
+            .lines()
+            .collect::<Vec<_>>(),
+        cold_names
+    );
+    assert_eq!(
+        warm.encoded_bytes as usize,
+        f.get(format!("src/{a_delta}")).len() + f.get(format!("src/{b_delta}")).len()
+    );
+    assert!(warm.encoded_bytes < 100);
+    let installed = pass(f.run(&[
+        "recover",
+        "delta",
+        delta,
+        "id.json",
+        "src",
+        "cold",
+        "cold-restored",
+    ]));
+    assert!(installed.starts_with("received 2 blocks"));
+    assert_eq!(f.get("cold-restored"), expected);
+
+    fs::create_dir(f.0.join("incoming")).unwrap();
+    f.put(
+        format!("incoming/{a_delta}"),
+        f.get(format!("src/{a_delta}")),
+    );
+    fail(
+        f.run(&[
+            "recover", "delta", delta, "id.json", "incoming", "warm", "restored",
+        ]),
+        &b_delta,
+    );
+    assert!(!f.0.join("restored").exists());
+    assert_eq!(
+        pass(f.run(&["missing", "delta", delta, "id.json", "warm"])).trim(),
+        b_delta
+    );
+    let mut bad = f.get(format!("src/{b_delta}"));
+    bad.truncate(bad.len() / 2);
+    f.put(format!("incoming/{b_delta}"), bad);
+    fail(
+        f.run(&["pull", "delta", delta, "id.json", "incoming", "warm"]),
+        "invalid delta object",
+    );
+    assert!(!f.0.join("warm").join(&b_delta).exists());
+    let wrong_residual = zstd::bulk::compress(&vec![0; b.len()], 1).unwrap();
+    f.put(format!("incoming/{b_delta}"), wrong_residual);
+    fail(
+        f.run(&["pull", "delta", delta, "id.json", "incoming", "warm"]),
+        "invalid delta object",
+    );
+    assert!(!f.0.join("warm").join(&b_delta).exists());
+    f.put(
+        format!("incoming/{b_delta}"),
+        f.get(format!("src/{b_delta}")),
+    );
+    pass(f.run(&[
+        "recover", "delta", delta, "id.json", "incoming", "warm", "restored",
+    ]));
+    assert_eq!(f.get("restored"), expected);
+    pass(f.run(&["verify", "delta", delta, "id.json", "warm"]));
+    pass(f.run(&["read", "delta", delta, "id.json", "warm", "1", "v-block"]));
+    assert_eq!(f.get("v-block"), expected[b.len()..]);
+
+    // A later legacy pack can share this store and writes independent objects.
+    let v1 = f.pack(&expected, &spans, "independent");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&f.get("independent")).unwrap()["version"],
+        1
+    );
+    assert!(manifest_block(&f, "independent", 0).get("base").is_none());
+    pass(f.run(&[
+        "restore",
+        "independent",
+        &v1,
+        "id.json",
+        "src",
+        "independent-restored",
+    ]));
+    assert_eq!(f.get("independent-restored"), expected);
+}
+
+#[test]
+fn delta_selection_falls_back_and_metadata_rejects_unsafe_bases() {
+    let f = Fixture::new();
+    let spans = [span("k", 4096, "bf16")];
+    let base = f.pack(&random_bytes(19, 4096), &spans, "base");
+    f.put("input", random_bytes(71, 4096));
+    let digest = pass(f.run(&[
+        "pack-delta",
+        "layout.json",
+        "input",
+        "src",
+        "target",
+        "base",
+        &base,
+    ]));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&f.get("target")).unwrap()["version"],
+        1
+    );
+    pass(f.run(&["verify", "target", digest.trim(), "id.json", "src"]));
+    let mut changed = random_bytes(19, 4096);
+    changed[2048] ^= 16;
+    f.put("input", changed);
+    let delta = pass(f.run(&[
+        "pack-delta",
+        "layout.json",
+        "input",
+        "src",
+        "delta",
+        "base",
+        &base,
+    ]));
+    fail(
+        f.run(&[
+            "pack-delta",
+            "layout.json",
+            "input",
+            "src",
+            "chain",
+            "delta",
+            delta.trim(),
+        ]),
+        "independent v1 base",
+    );
+    let original: Value = serde_json::from_slice(&f.get("delta")).unwrap();
+    for base in [json!("../outside"), original["blocks"][0]["digest"].clone()] {
+        let mut invalid = original.clone();
+        invalid["blocks"][0]["base"] = base;
+        let encoded = serde_json::to_vec(&invalid).unwrap();
+        f.put("forged", &encoded);
+        fail(
+            f.run(&["missing", "forged", &hash(&encoded), "id.json", "src"]),
+            "invalid or inconsistent checkpoint delta base",
+        );
+    }
+    let mut forged_version = original;
+    forged_version["version"] = json!(1);
+    let encoded = serde_json::to_vec(&forged_version).unwrap();
+    f.put("forged", &encoded);
+    fail(
+        f.run(&["verify", "forged", &hash(&encoded), "id.json", "src"]),
+        "invalid or inconsistent checkpoint delta base",
+    );
+}
+
+fn manifest_block(f: &Fixture, manifest: &str, index: usize) -> Value {
+    serde_json::from_slice::<Value>(&f.get(manifest)).unwrap()["blocks"][index].clone()
+}
+
+fn random_bytes(mut seed: u32, length: usize) -> Vec<u8> {
+    (0..length)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        })
+        .collect()
+}

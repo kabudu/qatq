@@ -154,3 +154,8 @@ The pinned runtime exposed post-RoPE keys but not pre-RoPE keys, so the latter c
 
 The [implementation checklist](CHECKPOINT_V0_5.md) records the transport,
 runtime replay, performance and release evidence required for this milestone.
+
+## QATQ 0.6.0 - Exact checkpoint deltas and planning
+
+See the [implementation plan](CHECKPOINT_V0_6.md) for compatibility, validation,
+and evidence requirements.

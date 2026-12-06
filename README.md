@@ -177,7 +177,9 @@ cargo test --test kv_stress -- --ignored --nocapture
 The `qatq checkpoint` commands pack, verify, transfer and restore exact,
 independently addressable blocks. See the
 [checkpoint guide](docs/CHECKPOINT_V0_5.md) and the
-[pinned llama.cpp example](adapters/llama-cpp/README.md).
+[pinned llama.cpp example](adapters/llama-cpp/README.md). The upcoming
+[checkpoint delta workflow](docs/CHECKPOINT_V0_6.md) describes opt-in delta
+packing and exact transfer planning.
 
 Detailed fixture, benchmark, release, and integration commands live in the
 linked documentation rather than on this front page.
