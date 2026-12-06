@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use super::{
     Block, Dtype, Identity, MAX_BLOCK, MAX_BLOCKS, MAX_FORMAT, Manifest, Span, decode_delta_sized,
     decode_object_sized, digest, encode_delta, encode_object, ensure_store, hex_digest, is_digest,
-    open_regular, publish_manifest, read_cached, read_independent, read_json, read_manifest,
-    read_resolved, validate_layout, write_staged,
+    open_regular, publish_manifest, read_independent, read_json, read_manifest, read_resolved,
+    validate_layout, write_staged,
 };
 
 const MAGIC: &[u8; 8] = b"QATQARC1";
@@ -522,51 +522,26 @@ fn export(
     let snapshot = find_snapshot(&archive.index, name)?;
     ensure_store(store)?;
     let mut blocks = Vec::with_capacity(snapshot.blocks.len());
+    let mut representations = HashMap::new();
     for entry in &snapshot.blocks {
         let object = &archive.index.objects[entry.object];
-        let base = if with_deltas {
-            object
-                .base
-                .map(|base| archive.index.objects[base].digest.clone())
-        } else {
-            None
-        };
-        let block = Block {
+        let mut block = Block {
             span: entry.span.clone(),
             digest: object.digest.clone(),
-            base,
+            base: None,
         };
-        if read_cached(store, &block)?.is_none() {
-            let checked = checked_object(&mut archive.file, &archive.index.objects, entry.object)?;
-            if let Some(base) = block.base_block() {
-                let encoded = checked
-                    .base_encoded
-                    .ok_or("archive delta did not resolve a base")?;
-                if read_independent(store, &base)?.is_none() {
-                    write_staged(&store.join(&base.digest), true, |file| {
-                        file.write_all(&encoded).map_err(io_error)
-                    })?;
-                }
-                write_staged(&store.join(block.delta_name(&base)), true, |file| {
-                    file.write_all(&checked.encoded).map_err(io_error)
-                })?;
-            } else {
-                let encoded = if object.base.is_some() {
-                    encode_object(&checked.raw, object.dtype)?
-                } else {
-                    checked.encoded
-                };
-                write_staged(&store.join(&block.digest), true, |file| {
-                    file.write_all(&encoded).map_err(io_error)
-                })?;
-            }
-        } else if block.base.is_some() && read_independent(store, &block)?.is_some() {
-            // A verified standalone object already present is portable by itself.
-            blocks.push(Block {
-                base: None,
-                ..block
-            });
-            continue;
+        if let Some(base) = representations.get(&entry.object) {
+            block.base = Option::<String>::clone(base);
+        } else {
+            export_object(
+                &mut archive.file,
+                &archive.index.objects,
+                entry.object,
+                &mut block,
+                store,
+                with_deltas,
+            )?;
+            representations.insert(entry.object, block.base.clone());
         }
         blocks.push(block);
     }
@@ -586,4 +561,45 @@ fn export(
         blocks,
     };
     publish_manifest(manifest, &manifest_data)
+}
+
+fn export_object(
+    file: &mut File,
+    objects: &[Object],
+    id: usize,
+    block: &mut Block,
+    store: &Path,
+    with_deltas: bool,
+) -> Result<(), String> {
+    if read_independent(store, block)?.is_some() {
+        return Ok(());
+    }
+    let object = &objects[id];
+    if with_deltas {
+        block.base = object.base.map(|base| objects[base].digest.clone());
+    }
+    let checked = checked_object(file, objects, id)?;
+    if let Some(base) = block.base_block() {
+        let encoded = checked
+            .base_encoded
+            .ok_or("archive delta did not resolve a base")?;
+        if read_independent(store, &base)?.is_none() {
+            write_staged(&store.join(&base.digest), true, |file| {
+                file.write_all(&encoded).map_err(io_error)
+            })?;
+        }
+        write_staged(&store.join(block.delta_name(&base)), true, |file| {
+            file.write_all(&checked.encoded).map_err(io_error)
+        })?;
+    } else {
+        let encoded = if object.base.is_some() {
+            encode_object(&checked.raw, object.dtype)?
+        } else {
+            checked.encoded
+        };
+        write_staged(&store.join(&block.digest), true, |file| {
+            file.write_all(&encoded).map_err(io_error)
+        })?;
+    }
+    Ok(())
 }
