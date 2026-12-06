@@ -650,16 +650,16 @@ fn import_object(source: &Path, store: &Path, block: &Block) -> Result<(Vec<u8>,
 
 fn decode_delta(encoded: &[u8], mut base: Vec<u8>, block: &Block) -> Result<Vec<u8>, String> {
     let invalid = || format!("invalid delta object {}", block.digest);
-    if zstd::zstd_safe::find_frame_compressed_size(encoded) != Ok(encoded.len()) {
+    if zstd::zstd_safe::find_frame_compressed_size(encoded) != Ok(encoded.len())
+        || zstd::zstd_safe::get_frame_content_size(encoded)
+            .ok()
+            .flatten()
+            != Some(block.span.len as u64)
+    {
         return Err(invalid());
     }
-    let mut decoder = zstd::bulk::Decompressor::new().map_err(|_| invalid())?;
-    decoder
-        .set_parameter(zstd::zstd_safe::DParameter::WindowLogMax(20))
-        .map_err(|_| invalid())?;
-    let delta = decoder
-        .decompress(encoded, block.span.len)
-        .map_err(|_| invalid())?;
+    let delta =
+        crate::fast_paths::zstd_decompress(encoded, block.span.len).map_err(|_| invalid())?;
     if delta.len() != block.span.len {
         return Err(invalid());
     }

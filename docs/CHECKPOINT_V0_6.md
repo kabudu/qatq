@@ -55,8 +55,8 @@ advisory because files can change between planning and recovery.
   each dependent checkpoint.
 - Packing selects the delta only when its payload plus the base reference is
   smaller than the independent object. Recovery verifies the base and target
-  digests, bounds decoded output and the Zstd window to 1 MiB per block, and
-  publishes the reconstructed checkpoint only when all blocks verify.
+  digests, requires a matching frame content size, bounds bulk decode output to 1 MiB
+  per block, and publishes the reconstructed checkpoint only when all blocks verify.
 - V0.5 readers support the original v1 manifests. Use a reader with v2 support
   when loading delta manifests. QATQ and QATC wire formats are independent of
   the checkpoint manifest version.
