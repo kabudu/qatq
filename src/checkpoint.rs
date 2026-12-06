@@ -1,5 +1,7 @@
 //! Exact checkpoint transfer planning and CLI support.
 
+pub mod archive;
+
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
@@ -104,6 +106,7 @@ fn deserialize_base<'de, D: serde::Deserializer<'de>>(
 }
 
 const HELP: &str = "\
+qatq checkpoint archive --help
 qatq checkpoint pack <layout.json> <input> <store> <manifest.json>
 qatq checkpoint pack-delta <layout.json> <input> <store> <manifest.json> <base-manifest.json> <base-sha256>
 qatq checkpoint plan <manifest.json> <manifest-sha256> <identity.json> <source-store> <store>
@@ -122,6 +125,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
             println!("{HELP}");
             Ok(())
         }
+        ["archive", rest @ ..] => archive::run(rest),
         ["pack", layout, input, store, manifest] => {
             let digest = pack(
                 Path::new(layout),
@@ -648,25 +652,40 @@ fn import_object(source: &Path, store: &Path, block: &Block) -> Result<(Vec<u8>,
     Ok((raw, bytes))
 }
 
-fn decode_delta(encoded: &[u8], mut base: Vec<u8>, block: &Block) -> Result<Vec<u8>, String> {
-    let invalid = || format!("invalid delta object {}", block.digest);
+fn decode_delta(encoded: &[u8], base: Vec<u8>, block: &Block) -> Result<Vec<u8>, String> {
+    decode_delta_sized(
+        encoded,
+        base,
+        block.span.dtype,
+        block.span.len,
+        &block.digest,
+    )
+}
+
+fn decode_delta_sized(
+    encoded: &[u8],
+    mut base: Vec<u8>,
+    dtype: Dtype,
+    len: usize,
+    expected: &str,
+) -> Result<Vec<u8>, String> {
+    let invalid = || format!("invalid delta object {expected}");
     if zstd::zstd_safe::find_frame_compressed_size(encoded) != Ok(encoded.len())
         || zstd::zstd_safe::get_frame_content_size(encoded)
             .ok()
             .flatten()
-            != Some(block.span.len as u64)
+            != Some(len as u64)
     {
         return Err(invalid());
     }
-    let delta =
-        crate::fast_paths::zstd_decompress(encoded, block.span.len).map_err(|_| invalid())?;
-    if delta.len() != block.span.len {
+    let delta = crate::fast_paths::zstd_decompress(encoded, len).map_err(|_| invalid())?;
+    if delta.len() != len {
         return Err(invalid());
     }
     for (value, mask) in base.iter_mut().zip(delta) {
         *value ^= mask;
     }
-    if block_digest(block.span.dtype, &base) != block.digest {
+    if block_digest(dtype, &base) != expected {
         return Err(invalid());
     }
     Ok(base)
@@ -707,18 +726,27 @@ fn encode_object(raw: &[u8], dtype: Dtype) -> Result<Vec<u8>, String> {
 }
 
 fn decode_object(object: &[u8], block: &Block) -> Result<Vec<u8>, String> {
-    let invalid = || format!("invalid object {}", block.digest);
+    decode_object_sized(object, block.span.dtype, block.span.len, &block.digest)
+}
+
+fn decode_object_sized(
+    object: &[u8],
+    dtype: Dtype,
+    len: usize,
+    expected: &str,
+) -> Result<Vec<u8>, String> {
+    let invalid = || format!("invalid object {expected}");
     let raw = match object.split_first() {
         Some((&0, raw)) => raw.to_vec(),
-        Some((&1, encoded)) => match block.span.dtype.tensor() {
+        Some((&1, encoded)) => match dtype.tensor() {
             Some(dtype) => {
-                crate::decode_qatq_exact_tensor_le_sized(encoded, dtype, block.span.len)
-                    .map_err(|err| format!("{}: {err}", block.digest))?
+                crate::decode_qatq_exact_tensor_le_sized(encoded, dtype, len)
+                    .map_err(|err| format!("{expected}: {err}"))?
                     .bytes_le
             }
             None => decode_qatq_exact_bytes_container_with_limits(
                 encoded,
-                block.span.len,
+                len,
                 QatcDecodeLimits {
                     max_total_values: MAX_BLOCK / 4,
                     max_chunks: 1,
@@ -727,11 +755,11 @@ fn decode_object(object: &[u8], block: &Block) -> Result<Vec<u8>, String> {
                 },
                 MAX_BLOCK / 4,
             )
-            .map_err(|err| format!("{}: {err}", block.digest))?,
+            .map_err(|err| format!("{expected}: {err}"))?,
         },
         _ => return Err(invalid()),
     };
-    if raw.len() != block.span.len || block_digest(block.span.dtype, &raw) != block.digest {
+    if raw.len() != len || block_digest(dtype, &raw) != expected {
         return Err(invalid());
     }
     Ok(raw)
@@ -802,7 +830,11 @@ fn pack(
         identity: layout.identity,
         blocks,
     };
-    let bytes = serde_json::to_vec(&manifest).map_err(|err| err.to_string())?;
+    publish_manifest(output, &manifest)
+}
+
+fn publish_manifest(output: &Path, manifest: &Manifest) -> Result<String, String> {
+    let bytes = serde_json::to_vec(manifest).map_err(|err| err.to_string())?;
     if bytes.len() > MAX_FORMAT {
         return Err("manifest exceeds size limit".into());
     }
@@ -821,13 +853,9 @@ fn store_new_block(
     let ordinary = encode_object(raw, block.span.dtype)?;
     if let Some(base) = base
         && ordinary.len() > DELTA_MANIFEST_OVERHEAD
-        && let Some(mut residual) = read_independent(store, base)?
+        && let Some(raw_base) = read_independent(store, base)?
     {
-        for (value, target) in residual.iter_mut().zip(raw) {
-            *value ^= target;
-        }
-        let encoded =
-            crate::fast_paths::zstd_compress(&residual, 1).map_err(|err| err.to_string())?;
+        let encoded = encode_delta(raw_base, raw)?;
         if encoded.len() + DELTA_MANIFEST_OVERHEAD < ordinary.len() {
             write_staged(&store.join(block.delta_name(base)), true, |file| {
                 file.write_all(&encoded).map_err(|err| err.to_string())
@@ -841,6 +869,14 @@ fn store_new_block(
     Ok(None)
 }
 
+fn encode_delta(mut raw_base: Vec<u8>, raw: &[u8]) -> Result<Vec<u8>, String> {
+    debug_assert_eq!(raw_base.len(), raw.len());
+    for (value, target) in raw_base.iter_mut().zip(raw) {
+        *value ^= target;
+    }
+    crate::fast_paths::zstd_compress(&raw_base, 1).map_err(|err| err.to_string())
+}
+
 fn write_staged(
     path: &Path,
     replace: bool,
@@ -850,7 +886,7 @@ fn write_staged(
     temp.push(format!(".tmp.{}", std::process::id()));
     let temp = PathBuf::from(temp);
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

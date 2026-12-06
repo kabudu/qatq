@@ -599,3 +599,264 @@ fn cold_retry_keeps_verified_base_when_delta_has_not_arrived() {
     ]));
     assert_eq!(f.get("restored"), changed);
 }
+
+#[test]
+fn archive_shares_blocks_chooses_an_older_base_and_exports_v1_or_v2() {
+    let f = Fixture::new();
+    let a = random_bytes(5, 32_768);
+    let b = random_bytes(13, 32_768);
+    let mut c = a.clone();
+    c[17] ^= 64;
+    let spans = [span("k", a.len(), "f16")];
+    let ha = f.pack(&a, &spans, "a");
+    let hb = f.pack(&b, &spans, "b");
+    let hc = f.pack(&c, &spans, "c");
+    let archive = pass(f.run(&[
+        "archive",
+        "pack",
+        "packed",
+        "id.json",
+        "first",
+        "a",
+        &ha,
+        "src",
+        "second",
+        "b",
+        &hb,
+        "src",
+        "edited",
+        "c",
+        &hc,
+        "src",
+        "duplicate",
+        "c",
+        &hc,
+        "src",
+    ]));
+    let archive = archive.trim();
+    let independent = pass(f.run(&[
+        "archive",
+        "pack",
+        "independent",
+        "id.json",
+        "first",
+        "a",
+        &ha,
+        "src",
+        "second",
+        "b",
+        &hb,
+        "src",
+        "edited",
+        "c",
+        &hc,
+        "src",
+        "duplicate",
+        "c",
+        &hc,
+        "src",
+        "--independent",
+    ]));
+    assert_eq!(independent.trim().len(), 64);
+    let report: Value =
+        serde_json::from_str(&pass(f.run(&["archive", "list", "packed", archive]))).unwrap();
+    assert_eq!(report["snapshots"].as_array().unwrap().len(), 4);
+    assert_eq!(report["objects"], 3);
+    assert_eq!(report["delta_objects"], 1);
+    assert!(f.get("packed").len() + 30_000 < f.get("independent").len());
+    pass(f.run(&["archive", "verify", "packed", archive]));
+    let mut reader =
+        qatq::checkpoint::archive::Archive::open(&f.0.join("packed"), archive).unwrap();
+    assert_eq!(
+        reader.snapshots().collect::<Vec<_>>(),
+        [("first", 1), ("second", 1), ("edited", 1), ("duplicate", 1)]
+    );
+    assert_eq!(reader.read_block("second", 0).unwrap(), b);
+    assert_eq!(reader.read_block("duplicate", 0).unwrap(), c);
+    assert!(reader.read_block("edited", 1).is_err());
+    pass(f.run(&[
+        "archive", "restore", "packed", archive, "edited", "restored",
+    ]));
+    assert_eq!(f.get("restored"), c);
+
+    let portable = pass(f.run(&[
+        "archive",
+        "export",
+        "packed",
+        archive,
+        "edited",
+        "portable",
+        "portable.manifest",
+    ]));
+    assert_eq!(
+        portable.trim(),
+        hc,
+        "ordinary archive export preserves the v1 manifest bytes"
+    );
+    let warm = pass(f.run(&[
+        "archive",
+        "export",
+        "packed",
+        archive,
+        "edited",
+        "warm",
+        "warm.manifest",
+        "--with-deltas",
+    ]));
+    let a_block = manifest_block(&f, "a", 0);
+    assert_eq!(
+        manifest_block(&f, "warm.manifest", 0)["base"],
+        a_block["digest"]
+    );
+    let base_id = a_block["digest"].as_str().unwrap();
+    fs::create_dir(f.0.join("receiver")).unwrap();
+    f.put(
+        format!("receiver/{base_id}"),
+        f.get(format!("warm/{base_id}")),
+    );
+    let plan: Value = serde_json::from_str(&pass(f.run(&[
+        "plan",
+        "warm.manifest",
+        warm.trim(),
+        "id.json",
+        "warm",
+        "receiver",
+    ])))
+    .unwrap();
+    let requested = plan["objects"].as_array().unwrap();
+    assert_eq!(requested.len(), 1);
+    assert!(requested[0]["name"].as_str().unwrap().ends_with(".delta"));
+
+    pass(f.run(&[
+        "restore",
+        "warm.manifest",
+        warm.trim(),
+        "id.json",
+        "warm",
+        "warm-restored",
+    ]));
+    assert_eq!(f.get("warm-restored"), c);
+}
+
+#[test]
+fn archive_indexes_are_authenticated_and_unrelated_damage_does_not_block_a_read() {
+    let f = Fixture::new();
+    let original = random_bytes(19, 4096);
+    let other = random_bytes(28, 4096);
+    let first = f.pack(&original, &[span("k", 4096, "bf16")], "first");
+    let second = f.pack(&other, &[span("k", 4096, "bf16")], "second");
+    let digest = pass(f.run(&[
+        "archive", "pack", "archive", "id.json", "first", "first", &first, "src", "second",
+        "second", &second, "src",
+    ]));
+    let digest = digest.trim();
+    fail(
+        f.run(&["archive", "list", "archive", &"0".repeat(64)]),
+        "SHA-256 mismatch",
+    );
+    let mut damaged = f.get("archive");
+    damaged[20] ^= 1;
+    f.put("damaged", &damaged);
+    pass(f.run(&[
+        "archive",
+        "read",
+        "damaged",
+        digest,
+        "second",
+        "0",
+        "second.raw",
+    ]));
+    assert_eq!(f.get("second.raw"), other);
+    fail(
+        f.run(&["archive", "verify", "damaged", digest]),
+        "invalid object",
+    );
+    fail(
+        f.run(&["archive", "restore", "damaged", digest, "first", "partial"]),
+        "invalid object",
+    );
+    assert!(!f.0.join("partial").exists());
+    f.put("existing", b"keep");
+    fail(
+        f.run(&["archive", "restore", "archive", digest, "first", "existing"]),
+        "publish existing",
+    );
+    assert_eq!(f.get("existing"), b"keep");
+
+    let mut oversized_footer = f.get("archive");
+    let len_offset = oversized_footer.len() - 40;
+    oversized_footer[len_offset..len_offset + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    f.put("oversized-footer", oversized_footer);
+    fail(
+        f.run(&["archive", "list", "oversized-footer", digest]),
+        "index exceeds file or size limit",
+    );
+    let original_len = damaged.len();
+    let index_len = u64::from_le_bytes(
+        damaged[original_len - 40..original_len - 32]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    let index_offset = original_len - 40 - index_len;
+    let mut index: Value =
+        serde_json::from_slice(&damaged[index_offset..original_len - 40]).unwrap();
+    index["objects"][0]["base"] = json!(1);
+    index["objects"][0]["encoded_len"] = json!(4096);
+    let forged_index = serde_json::to_vec(&index).unwrap();
+    let forged_digest = Sha256::digest(&forged_index);
+    let mut forged = damaged[..index_offset].to_vec();
+    forged.extend(&forged_index);
+    forged.extend((forged_index.len() as u64).to_le_bytes());
+    forged.extend(forged_digest);
+    f.put("forged", forged);
+    fail(
+        f.run(&["archive", "list", "forged", &hash(&forged_index)]),
+        "invalid checkpoint archive base",
+    );
+}
+
+#[test]
+fn archive_accepts_verified_delta_input_and_rejects_an_incomplete_source() {
+    let f = Fixture::new();
+    let original = random_bytes(114, 16_384);
+    let spans = [span("k", original.len(), "f16")];
+    let base = f.pack(&original, &spans, "base");
+    let mut changed = original;
+    changed[400] ^= 47;
+    f.put("input", &changed);
+    let delta = pass(f.run(&[
+        "pack-delta",
+        "layout.json",
+        "input",
+        "src",
+        "delta",
+        "base",
+        &base,
+    ]));
+    let delta = delta.trim();
+    let archived = pass(f.run(&[
+        "archive", "pack", "packed", "id.json", "changed", "delta", delta, "src",
+    ]));
+    let archived = archived.trim();
+    pass(f.run(&[
+        "archive", "restore", "packed", archived, "changed", "restored",
+    ]));
+    assert_eq!(f.get("restored"), changed);
+    let object = manifest_block(&f, "delta", 0);
+    let base_name = object["base"].as_str().unwrap();
+    fs::remove_file(f.0.join("src").join(base_name)).unwrap();
+    fail(
+        f.run(&[
+            "archive",
+            "pack",
+            "incomplete",
+            "id.json",
+            "changed",
+            "delta",
+            delta,
+            "src",
+        ]),
+        "missing or invalid checkpoint object",
+    );
+    assert!(!f.0.join("incomplete").exists());
+}
