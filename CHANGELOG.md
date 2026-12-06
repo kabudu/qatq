@@ -4,6 +4,8 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-06
+
 ### Added
 
 - Added opt-in exact checkpoint deltas against verified, independently stored base blocks.
