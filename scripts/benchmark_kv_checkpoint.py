@@ -343,8 +343,27 @@ def checkpoint_delta_comparison(args, stores, identity, root):
                 payload, _ = run(args.qatq, "checkpoint", "plan", *invocation, source, receiver)
                 plan_ns = time.perf_counter_ns() - start
                 plan = json.loads(payload)
-                for item in plan["objects"]:
-                    shutil.copyfile(source / item["name"], incoming / item["name"])
+                delivery_start = time.perf_counter_ns()
+                received_manifest = folder / "manifest"
+                wire_bytes = None
+                if args.bwlimit:
+                    listing = folder / "objects"
+                    listing.write_text("".join(item["name"] + "\n" for item in plan["objects"]))
+                    rsh = shlex.join((sys.executable, str(Path(__file__).resolve()),
+                                      "--rsync-relay", str(args.bwlimit)))
+                    link = ("-e", rsh, "--timeout=20", "--whole-file", "--stats")
+                    stats, _ = run("rsync", *link, f"checkpoint-link:{manifest}", received_manifest)
+                    wire_bytes = rsync_bytes(stats)
+                    if plan["objects"]:
+                        stats, _ = run("rsync", *link, f"--files-from={listing}",
+                                       f"checkpoint-link:{source}/", incoming)
+                        wire_bytes += rsync_bytes(stats)
+                else:
+                    shutil.copyfile(manifest, received_manifest)
+                    for item in plan["objects"]:
+                        shutil.copyfile(source / item["name"], incoming / item["name"])
+                delivery_ns = time.perf_counter_ns() - delivery_start
+                invocation = [received_manifest, digest, identity]
                 start = time.perf_counter_ns()
                 report, peak = run(args.qatq, "checkpoint", "recover", *invocation, incoming, receiver, output, timed=True)
                 restore_ns = time.perf_counter_ns() - start
@@ -365,6 +384,8 @@ def checkpoint_delta_comparison(args, stores, identity, root):
                     delta_objects=sum(obj["name"].endswith(".delta") for obj in plan["objects"]),
                     reusable_blocks=plan["reusable_blocks"], pack_ns=pack_ns, plan_ns=plan_ns,
                     recover_ns=restore_ns, local_restore_ns=local_restore_ns,
+                    delivery_ns=delivery_ns, wire_bytes=wire_bytes,
+                    transfer_and_recover_ns=delivery_ns + restore_ns,
                     recover_peak_rss_bytes=peak, replay_first_token_ns=token_ns,
                 ))
     return results

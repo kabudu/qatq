@@ -4,7 +4,7 @@
 - [x] Add opt-in one-hop exact delta objects and keep v1 packing as the default.
 - [x] Add a transport-independent Rust and CLI plan with verified reuse and byte counts.
 - [x] Verify interrupted recovery, corruption rejection, compatibility and resource bounds.
-- [ ] Compare stored and transferred bytes and restore costs against v0.5.0.
+- [x] Compare stored and transferred bytes and restore costs against v0.5.0.
 - [ ] Validate the resulting checkpoint path in a PermeantOS migration before publishing a release.
 
 QATQ owns the checkpoint representation, verification and restore. The caller
@@ -70,3 +70,44 @@ to capture two related snapshots. Pass the arguments for the
 representations and records incremental disk bytes, transfer payload,
 planning, recovery, local restore and runtime replay. It requires no older
 binary. Use `--delta-base` for a separate same-length capture.
+
+### Measured comparison
+
+On Apple M4, pinned llama.cpp captured Qwen2.5 0.5B Instruct using the
+Q4_K_M weights and native f16 or bf16 KV. Both representations used the
+same verified warm inventory and the same release-mode QATQ build. Each
+mode ran five times per case. Each restored 6,263,340 bytes exactly and
+matched all 16 uninterrupted continuation tokens.
+
+The edited case uses 38 repetitions of
+`The observatory records the temperature, wind and humidity every morning.`
+followed by `Explain why this data matters to local farmers and how they can use the record.`
+The base replaces `local` with `regional`. The append case starts with 32
+repetitions and `Write a brief summary.` as its base.
+
+| Edited checkpoint | Incremental storage and payload, v1 to v2 | Paced wire bytes, v1 to v2 | Paced delivery plus recovery, median | Unpaced local restore, median |
+| --- | ---: | ---: | ---: | ---: |
+| f16 | 445,837 to 226,200 bytes | 453,400 to 237,236 | 628 to 416 ms | 51.3 to 53.5 ms |
+| bf16 | 388,287 to 210,667 bytes | 395,850 to 221,703 | 568 to 401 ms | 48.8 to 54.0 ms |
+
+Storage and payload include the new manifest and objects and exclude the
+already retained base. The paced trial uses `--bwlimit 1024` and counts
+both rsync protocol directions. Delivery plus recovery starts after planning,
+excludes checkpoint packing and inference, and runs on a local relay with
+negligible link latency. The append cases used no deltas and emitted exactly
+the same number of payload bytes in either mode. These measurements support
+reduced transfer and recovery time on the tested warm, bandwidth-limited
+edits. Local restore did more work.
+
+In an incomplete f16 delivery, recovery retained 24 of 49 required objects
+and published no partial file. The retry requested the remaining 25 and
+reproduced the exact checkpoint and continuation tokens. The published
+v0.5.0 macOS binary and the candidate separately produced identical v1
+manifests and objects for the real f16 checkpoint and restored each other's
+output. See the [machine-readable results](../validation/checkpoint-v0.6.0/results.json).
+
+The next release validation step is a PermeantOS migration A/B with the same
+captured state, runtime configuration and transport. Compare v1 and v2
+sender bytes, encode and restore CPU, memory, and time to the first resumed
+token. Verify both reconstructed bytes and continuation, and exercise
+interruption and retry on the integration path.
