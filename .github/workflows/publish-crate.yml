@@ -1,15 +1,33 @@
 name: Publish crate
 
 on:
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
+      release_commit:
+        required: true
+        type: string
+    secrets:
+      CARGO_REGISTRY_TOKEN:
+        required: true
   workflow_dispatch:
     inputs:
       expected_version:
         description: "Cargo package version to publish"
         required: true
-        default: "0.4.2"
+        type: string
 
 permissions:
   contents: read
+
+concurrency:
+  group: crates-io-qatq-${{ inputs.release_tag || format('v{0}', inputs.expected_version) }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.release_tag || format('v{0}', inputs.expected_version) }}
 
 jobs:
   publish:
@@ -17,39 +35,83 @@ jobs:
     runs-on: ubuntu-latest
     environment: crates-io
     steps:
+      - name: Require a stable release
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a stable vMAJOR.MINOR.PATCH tag" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$GITHUB_REF" = refs/heads/master
+          fi
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.release_commit || format('refs/tags/{0}', env.RELEASE_TAG) }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - name: Require master
-        run: test "${GITHUB_REF_NAME}" = "master"
-      - name: Verify requested version
+      - name: Verify published release and package version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor HEAD origin/master
+          gh release view "$RELEASE_TAG" --json tagName,isDraft,isPrerelease |
+            jq -e --arg tag "$RELEASE_TAG" '.tagName == $tag and (.isDraft or .isPrerelease | not)'
+          actual="$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "qatq") | .version')"
+          test "$actual" = "${RELEASE_TAG#v}"
+      - name: Check whether this exact release is already published
+        id: registry
         shell: bash
         run: |
-          actual="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "qatq") | .version')"
-          test "$actual" = "${{ inputs.expected_version }}"
+          version="${RELEASE_TAG#v}"
+          metadata="$RUNNER_TEMP/qatq-registry.json"
+          status="$(curl --silent --show-error --retry 3 --max-time 30 \
+            --user-agent "$GITHUB_REPOSITORY release workflow" --output "$metadata" --write-out '%{http_code}' \
+            "https://crates.io/api/v1/crates/qatq/$version")"
+          case "$status" in
+            404) echo 'published=false' >> "$GITHUB_OUTPUT" ;;
+            200)
+              checksum="$(jq -er --arg version "$version" '.version | select(.num == $version and (.yanked | not)) | .checksum' "$metadata")"
+              crate="$RUNNER_TEMP/qatq.crate"
+              curl --fail --silent --show-error --retry 3 --max-time 30 \
+                "https://static.crates.io/crates/qatq/qatq-$version.crate" --output "$crate"
+              test "$(sha256sum "$crate" | cut -d ' ' -f 1)" = "$checksum"
+              published_commit="$(tar -xOzf "$crate" "qatq-$version/.cargo_vcs_info.json" | jq -er '.git.sha1')"
+              test "$published_commit" = "$(git rev-parse HEAD)"
+              echo "qatq $version is already published from this release commit"
+              echo 'published=true' >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo "crates.io returned HTTP $status" >&2; exit 1 ;;
+          esac
       - name: Format
+        if: steps.registry.outputs.published == 'false'
         run: cargo fmt --check
       - name: Check
+        if: steps.registry.outputs.published == 'false'
         run: cargo check --all-targets --all-features --locked
       - name: Test
+        if: steps.registry.outputs.published == 'false'
         run: cargo test --all-features --locked
       - name: Reject local paths
+        if: steps.registry.outputs.published == 'false'
         shell: bash
         run: |
-          # Assemble the expression at runtime so this guard does not match its
-          # own workflow source when ripgrep includes hidden directories.
-          forbidden="/Users/"kabudu"|deliberium-"group"|/home/"kabudu
-          if command -v rg >/dev/null 2>&1; then
-            ! rg -n "$forbidden" --glob '!target/**' --glob '!.git/**' .
-          else
-            ! grep -R -n -E --exclude-dir=.git --exclude-dir=target "$forbidden" .
-          fi
+          # Assemble the expression so it cannot match the workflow itself.
+          printf -v forbidden '%s%s|%s%s|%s%s' '/Users/' 'kabudu' 'deliberium-' 'group' '/home/' 'kabudu'
+          status=0
+          git grep -nE "$forbidden" || status=$?
+          test "$status" -eq 1
       - name: Package
+        if: steps.registry.outputs.published == 'false'
         run: cargo package --locked
       - name: Publish dry run
+        if: steps.registry.outputs.published == 'false'
         run: cargo publish --locked --dry-run
       - name: Publish to crates.io
+        if: steps.registry.outputs.published == 'false'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: cargo publish --locked

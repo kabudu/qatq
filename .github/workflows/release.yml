@@ -373,6 +373,20 @@ jobs:
 
           gh release create "$RELEASE_TAG" --verify-tag $PRERELEASE_FLAG --title "$RELEASE_TITLE" --notes-file "$RUNNER_TEMP/notes.md" artifacts/*
 
+  publish-crate:
+    needs:
+      - plan
+      - host
+    if: ${{ needs.host.result == 'success' && !fromJSON(needs.host.outputs.val).announcement_is_prerelease }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/publish-crate.yml
+    with:
+      release_tag: ${{ needs.plan.outputs.tag }}
+      release_commit: ${{ needs.plan.outputs.commit }}
+    secrets:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
   announce:
     needs:
       - plan
