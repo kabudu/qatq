@@ -15,7 +15,7 @@ QATQ owns lossless representations, verification, and restore plans. Callers own
 - [x] Reconcile Neon findings and record evidence and limits before presenting the branch for review.
 - [x] Link the usage guide from the README and related docs, run the CLI examples, and compile and run the Rust range example.
 
-- [ ] Verify CI and complete maintainer review on the final draft pull request before release.
+- [x] Verify CI on the final feature revision, review changes, and merge [PR #63](https://github.com/kabudu/qatq/pull/63).
 
 Keep v0.6 file readers and default writers compatible. New formats are opt-in. Store and archive inputs have explicit byte and work limits. Pin roots and manifests through a trusted caller channel. Never publish a partial restore. Release publishing requires a separate request.
 

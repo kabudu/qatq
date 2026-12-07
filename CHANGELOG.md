@@ -4,6 +4,8 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-07
+
 See the [v0.7 checkpoint guide](docs/CHECKPOINT_V0_7.md) for commands, Rust usage, and limits.
 
 ### Added
