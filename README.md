@@ -177,12 +177,16 @@ cargo test --test kv_stress -- --ignored --nocapture
 The `qatq checkpoint` commands pack, verify, transfer and restore exact,
 independently addressable blocks. See the
 [checkpoint guide](docs/CHECKPOINT_V0_5.md) and the
-[pinned llama.cpp example](adapters/llama-cpp/README.md). The upcoming
+[pinned llama.cpp example](adapters/llama-cpp/README.md). The
 [checkpoint delta workflow](docs/CHECKPOINT_V0_6.md) describes opt-in delta
 packing and exact transfer planning. [Indexed checkpoint archives](docs/CHECKPOINT_ARCHIVES.md)
 store and restore a series of snapshots through one file.
 
-See the [v0.7 checkpoint guide](docs/CHECKPOINT_V0_7.md) for receiver-aware plans, authenticated ranges, repair, reversible layout maps, and the experimental native codec.
+The [v0.7 checkpoint guide](docs/CHECKPOINT_V0_7.md) has examples for
+[receiver-aware plans](docs/CHECKPOINT_V0_7.md#receiver-aware-plans),
+[authenticated ranges and parity repair](docs/CHECKPOINT_V0_7.md#authenticated-range-reads-and-repair),
+[reversible layout maps](docs/CHECKPOINT_V0_7.md#reversible-layout-maps), and the
+[experimental native codec](docs/CHECKPOINT_V0_7.md#native-tensor-block-codec).
 
 Detailed fixture, benchmark, release, and integration commands live in the
 linked documentation rather than on this front page.

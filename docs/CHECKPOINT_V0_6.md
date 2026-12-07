@@ -14,6 +14,9 @@ reference an independently stored, digest-verified v1 block at the same
 logical span. Delta objects live alongside the existing digest-named objects.
 Existing QATQ, QATC and v1 checkpoint formats retain their existing semantics.
 
+To choose among several independent bases for a known receiver inventory, use
+[receiver-aware planning](CHECKPOINT_V0_7.md#receiver-aware-plans).
+
 ## Pack and measure an incremental checkpoint
 
 Provide two closed, immutable native snapshots and their v1 layouts. Use the

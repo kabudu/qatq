@@ -4,6 +4,8 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+See the [v0.7 checkpoint guide](docs/CHECKPOINT_V0_7.md) for commands, Rust usage, and limits.
+
 ### Added
 
 - Produce receiver-specific exact checkpoint manifests with bounded multi-base planning and shared transfer costs.
