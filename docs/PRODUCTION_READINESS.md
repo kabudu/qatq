@@ -20,7 +20,7 @@ QATQ is release-candidate grade, not yet declared production-complete.
 | Coverage checks | wired in CI | `.github/workflows/coverage-supply-chain.yml`; line coverage gate `75%`. |
 | Supply-chain checks | wired in CI | `.github/workflows/coverage-supply-chain.yml`; RustSec audit, locked metadata, duplicate dependency check. |
 | GitHub Release binaries | wired in CI | `.github/workflows/release.yml`; cargo-dist archives, installers, checksums, and signed/notarized macOS zip archives from annotated tags. |
-| crates.io publication | manually gated | `.github/workflows/publish-crate.yml`; requires `crates-io` environment approval. |
+| crates.io publication | automatic after stable GitHub releases | `.github/workflows/publish-crate.yml` validates and publishes the tagged crate. Manual retries use the same workflow. |
 
 ## Remaining Production Gates
 
