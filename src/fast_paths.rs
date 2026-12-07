@@ -328,8 +328,8 @@ pub fn transpose_u16_le_to_be_planes(bytes_le: &[u8]) -> Vec<u8> {
 
 pub fn transpose_u16_le_to_be_plane_slices(bytes_le: &[u8], p0: &mut [u8], p1: &mut [u8]) {
     let n = p0.len();
-    debug_assert_eq!(p1.len(), n);
-    debug_assert_eq!(bytes_le.len(), n * 2);
+    assert_eq!(p1.len(), n);
+    assert_eq!(bytes_le.len(), n * 2);
 
     let mut i = 0_usize;
 
@@ -369,11 +369,11 @@ pub fn transpose_u16_le_to_be_plane_slices(bytes_le: &[u8], p0: &mut [u8], p1: &
 
 /// Transposes little-endian 16-bit elements with `word.rotate_left(1)` into
 /// two big-endian byte planes `[p0 | p1]`.
-#[cfg(test)]
+#[cfg(any(test, feature = "checkpoint"))]
 pub fn transpose_u16_le_rot1_planes(bytes_le: &[u8], p0: &mut [u8], p1: &mut [u8]) {
     let n = p0.len();
-    debug_assert_eq!(p1.len(), n);
-    debug_assert_eq!(bytes_le.len(), n * 2);
+    assert_eq!(p1.len(), n);
+    assert_eq!(bytes_le.len(), n * 2);
     let mut i = 0_usize;
 
     #[cfg(target_arch = "aarch64")]
@@ -410,8 +410,16 @@ pub fn untranspose_be_planes_to_u16_le_and_checksum(
     p1: &[u8],
     rot1: bool,
 ) -> (Vec<u8>, u64) {
+    let out = untranspose_be_planes_to_u16_le(p0, p1, rot1);
+    let checksum = checksum_bytes_fast(&out);
+    (out, checksum)
+}
+
+/// Repack equal-length byte planes into little-endian 16-bit words.
+#[inline]
+pub fn untranspose_be_planes_to_u16_le(p0: &[u8], p1: &[u8], rot1: bool) -> Vec<u8> {
     let n = p0.len();
-    debug_assert_eq!(p1.len(), n);
+    assert_eq!(p1.len(), n);
     let mut out = vec![0_u8; n * 2];
     let mut i = 0_usize;
 
@@ -452,8 +460,7 @@ pub fn untranspose_be_planes_to_u16_le_and_checksum(
         i += 1;
     }
 
-    let checksum = checksum_bytes_fast(&out);
-    (out, checksum)
+    out
 }
 
 /// Applies `rotate_left(1)` to the high 16 bits `[p0, p1]` of a 4-plane f32 layout.

@@ -1,6 +1,9 @@
 //! Exact checkpoint transfer planning and CLI support.
 
+mod adaptive;
 pub mod archive;
+mod layout;
+pub mod native;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -107,8 +110,12 @@ fn deserialize_base<'de, D: serde::Deserializer<'de>>(
 
 const HELP: &str = "\
 qatq checkpoint archive --help
+qatq checkpoint layout <normalize|denormalize> <layout.json> <map.json> <input> <output>
+qatq checkpoint native encode <f16|bf16> <input> <output>
+qatq checkpoint native decode <input> <output>
 qatq checkpoint pack <layout.json> <input> <store> <manifest.json>
 qatq checkpoint pack-delta <layout.json> <input> <store> <manifest.json> <base-manifest.json> <base-sha256>
+qatq checkpoint plan-adaptive <manifest> <sha> <identity> <source-store> <receiver-store> <new-store> <output-manifest> <request-cost-bytes> <delta-cost-bytes> [<v1-base-manifest> <sha> ...]
 qatq checkpoint plan <manifest.json> <manifest-sha256> <identity.json> <source-store> <store>
 qatq checkpoint missing <manifest.json> <manifest-sha256> <identity.json> <store>
 qatq checkpoint pull <manifest.json> <manifest-sha256> <identity.json> <source-store> <store>
@@ -126,6 +133,22 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         ["archive", rest @ ..] => archive::run(rest),
+        ["native", rest @ ..] => native::run(rest),
+        ["plan-adaptive", rest @ ..] => adaptive::run(rest),
+        [
+            "layout",
+            direction @ ("normalize" | "denormalize"),
+            layout_path,
+            map,
+            input,
+            output,
+        ] => layout::convert(
+            Path::new(layout_path),
+            Path::new(map),
+            Path::new(input),
+            Path::new(output),
+            *direction == "normalize",
+        ),
         ["pack", layout, input, store, manifest] => {
             let digest = pack(
                 Path::new(layout),
@@ -299,6 +322,14 @@ pub fn plan_transfer(
     receiver: &Path,
 ) -> Result<TransferPlan, PlanError> {
     let manifest = load_manifest(manifest, expected_sha256, identity).map_err(PlanError)?;
+    plan_verified_manifest(&manifest, source, receiver)
+}
+
+fn plan_verified_manifest(
+    manifest: &Manifest,
+    source: &Path,
+    receiver: &Path,
+) -> Result<TransferPlan, PlanError> {
     let mut plan = TransferPlan {
         reusable_blocks: 0,
         objects: Vec::new(),
@@ -354,11 +385,15 @@ fn digest(data: &[u8]) -> String {
 }
 
 fn block_digest(dtype: Dtype, raw: &[u8]) -> String {
+    hex_digest(&block_sha256(dtype, raw))
+}
+
+fn block_sha256(dtype: Dtype, raw: &[u8]) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"QATQ checkpoint block v1\0");
     hash.update([dtype.id()]);
     hash.update(raw);
-    hex_digest(&hash.finalize())
+    hash.finalize().into()
 }
 
 fn hex_digest(bytes: &[u8]) -> String {

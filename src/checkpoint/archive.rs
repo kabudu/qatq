@@ -1,5 +1,8 @@
 //! Indexed, byte-exact access to immutable checkpoint archives.
 
+mod range;
+pub use range::{RangeArchive, RangeRead};
+
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs::File,
@@ -25,6 +28,9 @@ const BASE_INDEX_OVERHEAD: usize = 13;
 
 const HELP: &str = "\
 qatq checkpoint archive pack <archive> <identity.json> <name> <manifest.json> <manifest-sha256> <store> [...] [--independent]
+qatq checkpoint archive index <archive> <index-sha256> <range-index> [--parity-bytes <limit>]
+qatq checkpoint archive range <archive> <range-index> <root-sha256> <name> <first-block> <end-block> <output>
+qatq checkpoint archive tensor-range <archive> <range-index> <root-sha256> <name> <tensor> <first-token> <end-token> <output>
 qatq checkpoint archive list <archive> <index-sha256>
 qatq checkpoint archive verify <archive> <index-sha256>
 qatq checkpoint archive read <archive> <index-sha256> <name> <block-index> <output>
@@ -211,6 +217,52 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
             )?;
             println!("{hash}");
             return Ok(());
+        }
+        ["index", archive, sha, output, flags @ ..] => {
+            let budget = match flags {
+                [] => 0,
+                ["--parity-bytes", bytes] => bytes
+                    .parse::<u64>()
+                    .map_err(|_| "invalid parity byte budget")?,
+                _ => return Err(HELP.to_owned()),
+            };
+            let root = range::build(Path::new(archive), sha, Path::new(output), budget)?;
+            println!("{root}");
+            return Ok(());
+        }
+        ["range", archive, index, root, name, first, end, output] => {
+            let first = first.parse::<usize>().map_err(|_| "invalid first block")?;
+            let end = end.parse::<usize>().map_err(|_| "invalid end block")?;
+            return range::restore_files(
+                Path::new(archive),
+                Path::new(index),
+                root,
+                name,
+                range::Selection::Blocks(first..end),
+                Path::new(output),
+            );
+        }
+        [
+            "tensor-range",
+            archive,
+            index,
+            root,
+            name,
+            tensor,
+            first,
+            end,
+            output,
+        ] => {
+            let first = first.parse::<u64>().map_err(|_| "invalid first token")?;
+            let end = end.parse::<u64>().map_err(|_| "invalid end token")?;
+            return range::restore_files(
+                Path::new(archive),
+                Path::new(index),
+                root,
+                name,
+                range::Selection::Tensor(tensor, first..end),
+                Path::new(output),
+            );
         }
         ["list", path, hash] => {
             let archive = Archive::open(Path::new(path), hash).map_err(|err| err.to_string())?;

@@ -36,6 +36,7 @@ include = [
     "docs/CHECKPOINT_ARCHIVES.md",
     "docs/CHECKPOINT_V0_5.md",
     "docs/CHECKPOINT_V0_6.md",
+    "docs/CHECKPOINT_V0_7.md",
     "docs/oracle/**",
     "docs/CREDITS.md",
     "docs/FIXTURES.md",
@@ -95,3 +96,7 @@ half = { version = "2.6.0", optional = true }
 [profile.dist]
 inherits = "release"
 lto = "thin"
+
+[[example]]
+name = "checkpoint_native_bench"
+required-features = ["checkpoint"]

@@ -860,3 +860,458 @@ fn archive_accepts_verified_delta_input_and_rejects_an_incomplete_source() {
     );
     assert!(!f.0.join("incomplete").exists());
 }
+
+#[test]
+fn adaptive_plan_shares_cold_base_and_uses_verified_partial_inventory() {
+    let f = Fixture::new();
+    let raw = random_bytes(732, 16384);
+    let mut first = raw.clone();
+    first[617] ^= 31;
+    let mut second = raw.clone();
+    second[1511] ^= 88;
+    let spans = [
+        span("k.0", raw.len(), "bf16"),
+        span("v.0", raw.len(), "bf16"),
+    ];
+    let input = [first, second].concat();
+    let base_sha = f.pack(&[raw.clone(), raw.clone()].concat(), &spans, "base");
+    let target_sha = f.pack(&input, &spans, "target");
+    let base_id = manifest_block(&f, "base", 0)["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let plan = |receiver, store, manifest, delta_cost| {
+        serde_json::from_str::<Value>(&pass(f.run(&[
+            "plan-adaptive",
+            "target",
+            &target_sha,
+            "id.json",
+            "src",
+            receiver,
+            store,
+            manifest,
+            "0",
+            delta_cost,
+            "base",
+            &base_sha,
+        ])))
+        .unwrap()
+    };
+    let cold = plan("empty", "selected-cold", "planned-cold", "0");
+    let cold_objects = cold["plan"]["objects"].as_array().unwrap();
+    assert_eq!(cold_objects.len(), 3);
+    assert_eq!(cold_objects[0]["name"], base_id);
+    assert!(
+        cold_objects[1..]
+            .iter()
+            .all(|o| o["name"].as_str().unwrap().ends_with(".delta"))
+    );
+    assert!(cold["plan"]["encoded_bytes"].as_u64().unwrap() < input.len() as u64);
+    pass(f.run(&[
+        "recover",
+        "planned-cold",
+        cold["manifest_sha256"].as_str().unwrap(),
+        "id.json",
+        "selected-cold",
+        "empty",
+        "restored-cold",
+    ]));
+    assert_eq!(f.get("restored-cold"), input);
+
+    fs::create_dir(f.0.join("partial")).unwrap();
+    let first_id = manifest_block(&f, "target", 0)["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.put(
+        Path::new("partial").join(&base_id),
+        f.get(Path::new("src").join(&base_id)),
+    );
+    f.put(
+        Path::new("partial").join(&first_id),
+        f.get(Path::new("src").join(&first_id)),
+    );
+    let partial = plan("partial", "selected-partial", "planned-partial", "0");
+    assert_eq!(partial["plan"]["reusable_blocks"], 1);
+    assert_eq!(partial["plan"]["objects"].as_array().unwrap().len(), 1);
+    assert!(
+        partial["plan"]["objects"][0]["name"]
+            .as_str()
+            .unwrap()
+            .ends_with(".delta")
+    );
+    pass(f.run(&[
+        "recover",
+        "planned-partial",
+        partial["manifest_sha256"].as_str().unwrap(),
+        "id.json",
+        "selected-partial",
+        "partial",
+        "restored-partial",
+    ]));
+    assert_eq!(f.get("restored-partial"), input);
+    let retry = plan("partial", "selected-retry", "planned-retry", "0");
+    assert_eq!(retry["plan"]["encoded_bytes"], 0);
+    let direct = plan("high-cpu", "selected-direct", "planned-direct", "65536");
+    assert!(
+        direct["plan"]["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|o| !o["name"].as_str().unwrap().ends_with(".delta"))
+    );
+}
+
+#[test]
+fn canonical_layout_shares_objects_and_restores_original_axis_order() {
+    let f = Fixture::new();
+    let values: Vec<u16> = (0..12).map(|n| (n * 317) ^ 0x8600).collect();
+    let canonical: Vec<_> = values.iter().flat_map(|n| n.to_le_bytes()).collect();
+    let mut alternate = Vec::new();
+    for channel in 0..2 {
+        for token in 0..2 {
+            for head in 0..3 {
+                alternate
+                    .extend_from_slice(&values[(token * 3 + head) * 2 + channel].to_be_bytes());
+            }
+        }
+    }
+    let mut rule = span("key", canonical.len(), "bf16");
+    rule["token_count"] = json!(2);
+    let digest = f.pack(&canonical, &[rule], "canonical.pack");
+    f.put(
+        "source-map.json",
+        json!({"version":1,"blocks":[{"shape":[2,3,2],"order":[2,0,1],"big_endian":true}]})
+            .to_string(),
+    );
+    f.put("physical", &alternate);
+    pass(f.run(&[
+        "layout",
+        "normalize",
+        "layout.json",
+        "source-map.json",
+        "physical",
+        "normalized",
+    ]));
+    assert_eq!(f.get("normalized"), canonical);
+    assert_eq!(
+        pass(f.run(&["pack", "layout.json", "normalized", "src", "converted.pack"])).trim(),
+        digest
+    );
+    pass(f.run(&[
+        "layout",
+        "denormalize",
+        "layout.json",
+        "source-map.json",
+        "normalized",
+        "repacked",
+    ]));
+    assert_eq!(f.get("repacked"), alternate);
+    f.put(
+        "bad-map.json",
+        json!({"version":1,"blocks":[{"shape":[2,3,2],"order":[0,0,2]}]}).to_string(),
+    );
+    fail(
+        f.run(&[
+            "layout",
+            "normalize",
+            "layout.json",
+            "bad-map.json",
+            "physical",
+            "bad-output",
+        ]),
+        "permutation",
+    );
+    assert!(!f.0.join("bad-output").exists());
+}
+
+#[test]
+fn native_codec_preserves_every_bit_pattern_and_rejects_invalid_payloads() {
+    let f = Fixture::new();
+    let all: Vec<_> = (0..=u16::MAX).flat_map(u16::to_le_bytes).collect();
+    for kind in ["f16", "bf16"] {
+        let repeated = all.repeat(2);
+        f.put("native-input", &repeated);
+        let packed = format!("{kind}.packed");
+        let decoded = format!("{kind}.decoded");
+        pass(f.run(&["native", "encode", kind, "native-input", &packed]));
+        pass(f.run(&["native", "decode", &packed, &decoded]));
+        assert_eq!(f.get(decoded), repeated);
+        let mut invalid = f.get(packed);
+        invalid[14] ^= 1;
+        f.put("broken", invalid);
+        fail(
+            f.run(&["native", "decode", "broken", "must-not-exist"]),
+            "digest",
+        );
+        assert!(!f.0.join("must-not-exist").exists());
+    }
+    let random = random_bytes(519, 8192);
+    let varied_residual = random
+        .iter()
+        .flat_map(|&byte| {
+            ((127_u16 << 7) | u16::from(byte & 0x7f) | (u16::from(byte & 0x80) << 8)).to_le_bytes()
+        })
+        .collect::<Vec<_>>();
+    f.put("residual-input", &varied_residual);
+    pass(f.run(&[
+        "native",
+        "encode",
+        "bf16",
+        "residual-input",
+        "residual-packed",
+    ]));
+    assert_eq!(f.get("residual-packed")[9], 2);
+    pass(f.run(&["native", "decode", "residual-packed", "residual-output"]));
+    assert_eq!(f.get("residual-output"), varied_residual);
+
+    f.put("small", [0x0f, 0xff]);
+    pass(f.run(&["native", "encode", "f16", "small", "raw-envelope"]));
+    assert_eq!(f.get("raw-envelope")[9], 0);
+    let mut wrong_len = f.get("raw-envelope");
+    wrong_len[10..14].copy_from_slice(&u32::MAX.to_le_bytes());
+    f.put("invalid-length", wrong_len);
+    fail(
+        f.run(&["native", "decode", "invalid-length", "must-not-exist"]),
+        "length",
+    );
+}
+
+struct TraceRead {
+    bytes: Vec<u8>,
+    reads: std::rc::Rc<std::cell::RefCell<Vec<std::ops::Range<usize>>>>,
+}
+
+impl qatq::checkpoint::archive::RangeRead for TraceRead {
+    fn read_exact_at(&mut self, offset: u64, destination: &mut [u8]) -> std::io::Result<()> {
+        let start = usize::try_from(offset).unwrap();
+        let range = start..start + destination.len();
+        self.reads.borrow_mut().push(range.clone());
+        let bytes = self
+            .bytes
+            .get(range)
+            .ok_or(std::io::ErrorKind::UnexpectedEof)?;
+        destination.copy_from_slice(bytes);
+        Ok(())
+    }
+}
+
+#[test]
+fn authenticated_range_read_fetches_one_index_page_and_one_payload() {
+    use qatq::checkpoint::archive::RangeArchive;
+    let f = Fixture::new();
+    let data: Vec<_> = (1..=130).flat_map(|i| random_bytes(i, 128)).collect();
+    let spans: Vec<_> = (0..130)
+        .map(|i| span(&format!("k.{i}"), 128, "bytes"))
+        .collect();
+    let sha = f.pack(&data, &spans, "m");
+    let index = pass(f.run(&[
+        "archive", "pack", "archive", "id.json", "snapshot", "m", &sha, "src",
+    ]));
+    let root = pass(f.run(&["archive", "index", "archive", index.trim(), "ranges"]));
+    let archive_bytes = f.get("archive");
+    let index_bytes = f.get("ranges");
+    let a_reads = Default::default();
+    let i_reads = Default::default();
+    let mut archive = RangeArchive::open(
+        TraceRead {
+            bytes: index_bytes.clone(),
+            reads: std::rc::Rc::clone(&i_reads),
+        },
+        index_bytes.len() as u64,
+        TraceRead {
+            bytes: archive_bytes.clone(),
+            reads: std::rc::Rc::clone(&a_reads),
+        },
+        archive_bytes.len() as u64,
+        root.trim(),
+    )
+    .unwrap();
+    assert_eq!(
+        archive.read_block("snapshot", 72).unwrap(),
+        data[72 * 128..73 * 128]
+    );
+    assert_eq!(i_reads.borrow().len(), 4); // header, footer, root, one page
+    assert_eq!(a_reads.borrow().len(), 2); // header and payload
+    let page = i_reads.borrow().last().unwrap().start;
+    let mut corrupt = index_bytes;
+    corrupt[page] ^= 1;
+    f.put("corrupt-pages", corrupt);
+    fail(
+        f.run(&[
+            "archive",
+            "range",
+            "archive",
+            "corrupt-pages",
+            root.trim(),
+            "snapshot",
+            "72",
+            "73",
+            "bad-output",
+        ]),
+        "range digest mismatch",
+    );
+    assert!(!f.0.join("bad-output").exists());
+}
+
+#[test]
+fn range_repair_recovers_damaged_delta_base_and_fails_closed_beyond_budget() {
+    let f = Fixture::new();
+    let base = random_bytes(27, 16384);
+    let mut changed = base.clone();
+    changed[8192] ^= 7;
+    let layout = [span("k.0", base.len(), "bf16")];
+    let base_sha = f.pack(&base, &layout, "base");
+    let target_sha = f.pack(&changed, &layout, "target");
+    let index = pass(f.run(&[
+        "archive",
+        "pack",
+        "arc",
+        "id.json",
+        "base",
+        "base",
+        &base_sha,
+        "src",
+        "edit",
+        "target",
+        &target_sha,
+        "src",
+    ]));
+    let show: Value =
+        serde_json::from_str(&pass(f.run(&["archive", "list", "arc", index.trim()]))).unwrap();
+    assert_eq!(show["delta_objects"], 1);
+    let root = pass(f.run(&[
+        "archive",
+        "index",
+        "arc",
+        index.trim(),
+        "repair",
+        "--parity-bytes",
+        "20000",
+    ]));
+    let mut archive = f.get("arc");
+    let index_len = u64::from_le_bytes(
+        archive[archive.len() - 40..archive.len() - 32]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    let raw_index: Value =
+        serde_json::from_slice(&archive[archive.len() - 40 - index_len..archive.len() - 40])
+            .unwrap();
+    archive[8] ^= 0x10;
+    f.put("broken-base", &archive);
+    pass(f.run(&[
+        "archive",
+        "range",
+        "broken-base",
+        "repair",
+        root.trim(),
+        "edit",
+        "0",
+        "1",
+        "repaired",
+    ]));
+    assert_eq!(f.get("repaired"), changed);
+    let delta_offset = raw_index["objects"][1]["offset"].as_u64().unwrap() as usize;
+    archive[delta_offset] ^= 0x10;
+    f.put("two-damaged", archive);
+    fail(
+        f.run(&[
+            "archive",
+            "range",
+            "two-damaged",
+            "repair",
+            root.trim(),
+            "edit",
+            "0",
+            "1",
+            "bad-output",
+        ]),
+        "range digest mismatch",
+    );
+    assert!(!f.0.join("bad-output").exists());
+}
+
+#[test]
+fn archive_token_range_fetches_only_intersecting_tensor_pages() {
+    use qatq::checkpoint::archive::RangeArchive;
+    let f = Fixture::new();
+    let data: Vec<_> = (1..=130).flat_map(|i| random_bytes(i, 32)).collect();
+    let spans: Vec<_> = (0..130)
+        .map(|i| {
+            let mut rule = span("k.0", 32, "bf16");
+            rule["first_token"] = json!(i * 2);
+            rule["token_count"] = json!(2);
+            rule
+        })
+        .collect();
+    let sha = f.pack(&data, &spans, "m");
+    let index = pass(f.run(&[
+        "archive",
+        "pack",
+        "archive",
+        "id.json",
+        "snapshot",
+        "m",
+        &sha,
+        "src",
+        "--independent",
+    ]));
+    let root = pass(f.run(&["archive", "index", "archive", index.trim(), "ranges"]));
+    let archive_bytes = f.get("archive");
+    let index_bytes = f.get("ranges");
+    let archive_reads = Default::default();
+    let index_reads = Default::default();
+    let mut reader = RangeArchive::open(
+        TraceRead {
+            bytes: index_bytes.clone(),
+            reads: std::rc::Rc::clone(&index_reads),
+        },
+        index_bytes.len() as u64,
+        TraceRead {
+            bytes: archive_bytes.clone(),
+            reads: std::rc::Rc::clone(&archive_reads),
+        },
+        archive_bytes.len() as u64,
+        root.trim(),
+    )
+    .unwrap();
+    reader
+        .restore_tensor_range("snapshot", "k.0", 145..147, &f.0.join("result"))
+        .unwrap();
+    assert_eq!(f.get("result"), data[72 * 32..74 * 32]);
+    assert_eq!(index_reads.borrow().len(), 4);
+    assert_eq!(archive_reads.borrow().len(), 3);
+    fail(
+        f.run(&[
+            "archive",
+            "tensor-range",
+            "archive",
+            "ranges",
+            &"0".repeat(64),
+            "snapshot",
+            "k.0",
+            "145",
+            "147",
+            "untrusted",
+        ]),
+        "root digest mismatch",
+    );
+    fail(
+        f.run(&[
+            "archive",
+            "tensor-range",
+            "archive",
+            "ranges",
+            root.trim(),
+            "snapshot",
+            "k.0",
+            "1000",
+            "1001",
+            "out-of-range",
+        ]),
+        "no tensor blocks",
+    );
+    assert!(!f.0.join("out-of-range").exists());
+}

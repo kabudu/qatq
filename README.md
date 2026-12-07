@@ -182,6 +182,8 @@ independently addressable blocks. See the
 packing and exact transfer planning. [Indexed checkpoint archives](docs/CHECKPOINT_ARCHIVES.md)
 store and restore a series of snapshots through one file.
 
+See the [v0.7 checkpoint guide](docs/CHECKPOINT_V0_7.md) for receiver-aware plans, authenticated ranges, repair, reversible layout maps, and the experimental native codec.
+
 Detailed fixture, benchmark, release, and integration commands live in the
 linked documentation rather than on this front page.
 
