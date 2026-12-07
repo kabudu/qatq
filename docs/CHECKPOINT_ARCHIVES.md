@@ -13,6 +13,9 @@ v2 checkpoint manifests. Each archive has one model, runtime, position
 semantics and layout identity. Migration coordination and runtime cutover
 remain the caller's responsibility.
 
+For authenticated ranges, remote positional readers, and parity-backed repair,
+see the [v0.7 archive workflow](CHECKPOINT_V0_7.md#authenticated-range-reads-and-repair).
+
 ## Create and inspect an archive
 
 Each snapshot takes a name, a manifest path, its trusted SHA-256 and the store

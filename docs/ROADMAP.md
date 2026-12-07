@@ -162,3 +162,8 @@ and evidence requirements.
 
 See [indexed checkpoint archives](CHECKPOINT_ARCHIVES.md) for the separate
 storage and selective restore implementation.
+
+
+## Exact checkpoint extensions for v0.7
+
+See the [running implementation and validation checklist](CHECKPOINT_V0_7.md).

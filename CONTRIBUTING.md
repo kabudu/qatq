@@ -29,6 +29,10 @@ cargo package --allow-dirty
 - Keep changes scoped to one feature, fix, or documentation update.
 - Add or update tests for codec behavior, parser hardening, CLI behavior, and
   benchmark gates when relevant.
+- Document each new user-facing capability or behavior change in the same PR.
+  Include a runnable example, prerequisites, defaults, compatibility, and common
+  failure or recovery steps where applicable. Update CLI help, Rust API docs,
+  README links, and the changelog when those surfaces are affected.
 - Do not commit private model captures, local runtime dumps, cloud logs, or
   credentials.
 - Keep public claims scoped to evidence present in this repository or linked

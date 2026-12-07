@@ -4,6 +4,16 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+See the [v0.7 checkpoint guide](docs/CHECKPOINT_V0_7.md) for commands, Rust usage, and limits.
+
+### Added
+
+- Produce receiver-specific exact checkpoint manifests with bounded multi-base planning and shared transfer costs.
+- Create authenticated companion indexes for block and tensor-token range reads from existing archives through a caller-supplied positional reader.
+- Add optional archive parity that prioritises shared objects and can repair a damaged base during a selected restore.
+- Canonicalise dense KV layout permutations and byte order per block for deduplication, and reconstruct source layouts exactly.
+- Add an opt-in native f16/bf16 block codec with raw fallback, bounded decode, and SHA-256 verification.
+
 ## 0.6.0 - 2026-12-06
 
 ### Added
