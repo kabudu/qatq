@@ -5,7 +5,8 @@ use std::{io::Write, path::Path};
 use super::{Dtype, MAX_BLOCK, block_sha256, read_bounded, write_staged};
 use crate::fast_paths::{
     transpose_u16_le_rot1_planes, transpose_u16_le_to_be_plane_slices,
-    untranspose_be_planes_to_u16_le, zstd_compress, zstd_decompress,
+    untranspose_be_planes_to_u16_le, zstd_compress, zstd_compress_planes_flushed_bounded,
+    zstd_decompress,
 };
 
 const MAGIC: &[u8; 8] = b"QATQNT16";
@@ -62,20 +63,37 @@ fn compress_lanes(raw: &[u8], dtype: Dtype) -> Result<Option<(u8, Vec<u8>)>, Str
                 !std::mem::replace(&mut seen[byte], true)
             })
             .count()
-            >= 148;
+            >= 155;
     if raw_residual {
         let high = zstd_compress(high, 1).map_err(|err| err.to_string())?;
-        if high.len() >= count {
-            return Ok(None);
+        if high.len() < count {
+            let mut body = Vec::with_capacity(count + high.len());
+            body.extend_from_slice(low);
+            body.extend_from_slice(&high);
+            return Ok(Some((2, body)));
         }
-        let mut body = Vec::with_capacity(count + high.len());
-        body.extend_from_slice(low);
-        body.extend_from_slice(&high);
-        return Ok(Some((2, body)));
     }
 
-    let encoded = zstd_compress(&lanes, 1).map_err(|err| err.to_string())?;
-    Ok((encoded.len() < raw.len()).then_some((1, encoded)))
+    Ok(
+        zstd_compress_planes_flushed_bounded(&lanes, count, 2, 1, raw.len() - 1)
+            .map(|encoded| (1, encoded)),
+    )
+}
+
+fn decode_frame(encoded: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+    if zstd::zstd_safe::find_frame_compressed_size(encoded) != Ok(encoded.len())
+        || zstd::zstd_safe::get_frame_content_size(encoded)
+            .ok()
+            .flatten()
+            != Some(expected as u64)
+    {
+        return Err("invalid native tensor Zstd frame".into());
+    }
+    let bytes = zstd_decompress(encoded, expected).map_err(|err| err.to_string())?;
+    if bytes.len() != expected {
+        return Err("invalid native tensor lane length".into());
+    }
+    Ok(bytes)
 }
 
 /// Decode and verify a native 16-bit block, returning its dtype and exact bytes.
@@ -100,19 +118,13 @@ pub fn decode_block(packed: &[u8]) -> Result<(crate::TensorDType, Vec<u8>), Stri
     let raw = match packed[9] {
         0 if body.len() == len => body.to_vec(),
         1 if !body.is_empty() && body.len() < len => {
-            let lanes = zstd_decompress(body, len).map_err(|err| err.to_string())?;
-            if lanes.len() != len {
-                return Err("invalid native tensor lane length".into());
-            }
+            let lanes = decode_frame(body, len)?;
             let (high, low) = lanes.split_at(len / 2);
             untranspose_be_planes_to_u16_le(high, low, dtype == Dtype::Bf16)
         }
         2 if body.len() > len / 2 && body.len() < len => {
             let (low, compressed) = body.split_at(len / 2);
-            let high = zstd_decompress(compressed, len / 2).map_err(|err| err.to_string())?;
-            if high.len() != low.len() {
-                return Err("invalid native tensor exponent lane length".into());
-            }
+            let high = decode_frame(compressed, len / 2)?;
             untranspose_be_planes_to_u16_le(&high, low, dtype == Dtype::Bf16)
         }
         _ => return Err("invalid native tensor representation".into()),

@@ -322,14 +322,6 @@ pub fn plan_transfer(
     receiver: &Path,
 ) -> Result<TransferPlan, PlanError> {
     let manifest = load_manifest(manifest, expected_sha256, identity).map_err(PlanError)?;
-    plan_verified_manifest(&manifest, source, receiver)
-}
-
-fn plan_verified_manifest(
-    manifest: &Manifest,
-    source: &Path,
-    receiver: &Path,
-) -> Result<TransferPlan, PlanError> {
     let mut plan = TransferPlan {
         reusable_blocks: 0,
         objects: Vec::new(),
@@ -690,7 +682,7 @@ fn import_object(source: &Path, store: &Path, block: &Block) -> Result<(Vec<u8>,
 fn decode_delta(encoded: &[u8], base: Vec<u8>, block: &Block) -> Result<Vec<u8>, String> {
     decode_delta_sized(
         encoded,
-        base,
+        &base,
         block.span.dtype,
         block.span.len,
         &block.digest,
@@ -699,7 +691,7 @@ fn decode_delta(encoded: &[u8], base: Vec<u8>, block: &Block) -> Result<Vec<u8>,
 
 fn decode_delta_sized(
     encoded: &[u8],
-    mut base: Vec<u8>,
+    base: &[u8],
     dtype: Dtype,
     len: usize,
     expected: &str,
@@ -713,17 +705,17 @@ fn decode_delta_sized(
     {
         return Err(invalid());
     }
-    let delta = crate::fast_paths::zstd_decompress(encoded, len).map_err(|_| invalid())?;
-    if delta.len() != len {
+    let mut delta = crate::fast_paths::zstd_decompress(encoded, len).map_err(|_| invalid())?;
+    if delta.len() != len || base.len() != len {
         return Err(invalid());
     }
-    for (value, mask) in base.iter_mut().zip(delta) {
+    for (value, mask) in delta.iter_mut().zip(base) {
         *value ^= mask;
     }
-    if block_digest(dtype, &base) != expected {
+    if block_digest(dtype, &delta) != expected {
         return Err(invalid());
     }
-    Ok(base)
+    Ok(delta)
 }
 
 fn restore(

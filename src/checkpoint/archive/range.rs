@@ -6,6 +6,7 @@ use std::{
     io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     ops::Range,
     path::Path,
+    sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
@@ -157,6 +158,7 @@ pub struct RangeArchive<I, A> {
     root: Root,
     root_offset: u64,
     base_cache: Option<(Payload, Vec<u8>)>,
+    page_cache: Option<(usize, usize, Arc<[Entry]>)>,
 }
 
 impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
@@ -201,6 +203,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
             root,
             root_offset,
             base_cache: None,
+            page_cache: None,
         })
     }
 
@@ -269,17 +272,20 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
             .take_while(|page| page.first < tokens.end)
             .map(|page| page.page)
             .collect();
+        if pages.is_empty() {
+            return Err("no tensor blocks intersect token range".to_owned().into());
+        }
         write_staged(output, false, |file| {
             let mut output = BufWriter::with_capacity(128 * 1024, file);
             let mut written = false;
             for page in pages {
-                for entry in self.page(id, page)? {
+                for entry in self.page(id, page)?.iter() {
                     if entry.span.name == tensor
                         && entry.span.first_token < tokens.end
                         && entry.span.first_token + entry.span.token_count > tokens.start
                     {
                         output
-                            .write_all(&self.read_entry(&entry)?)
+                            .write_all(&self.read_entry(entry)?)
                             .map_err(io_error)?;
                         written = true;
                     }
@@ -306,7 +312,12 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         Ok(id)
     }
 
-    fn page(&mut self, id: usize, page: usize) -> Result<Vec<Entry>, String> {
+    fn page(&mut self, id: usize, page: usize) -> Result<Arc<[Entry]>, String> {
+        if let Some((cached_id, cached_page, contents)) = &self.page_cache
+            && (*cached_id, *cached_page) == (id, page)
+        {
+            return Ok(Arc::clone(contents));
+        }
         let snapshot = &self.root.snapshots[id];
         let entries: Vec<Entry> = parse(&snapshot.pages[page].checked(&mut self.index)?)?;
         if entries.len() != (snapshot.blocks - page * PAGE_BLOCKS).min(PAGE_BLOCKS)
@@ -333,6 +344,8 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         {
             return Err("invalid archived range page".into());
         }
+        let entries: Arc<[Entry]> = entries.into();
+        self.page_cache = Some((id, page, Arc::clone(&entries)));
         Ok(entries)
     }
 
@@ -340,22 +353,17 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         let object = &entry.object;
         let encoded = self.read_payload(object)?;
         if let Some(base) = &entry.base {
-            let base_raw = match &self.base_cache {
-                Some((previous, raw))
-                    if previous.digest == base.digest
-                        && previous.len == base.len
-                        && previous.dtype == base.dtype =>
-                {
-                    raw.clone()
-                }
-                _ => {
-                    let bytes = self.read_payload(base)?;
-                    let raw = decode_object_sized(&bytes, base.dtype, base.len, &base.digest)?;
-                    self.base_cache = Some((base.clone(), raw.clone()));
-                    raw
-                }
-            };
-            decode_delta_sized(&encoded, base_raw, object.dtype, object.len, &object.digest)
+            if self.base_cache.as_ref().is_none_or(|(previous, _)| {
+                previous.digest != base.digest
+                    || previous.len != base.len
+                    || previous.dtype != base.dtype
+            }) {
+                let bytes = self.read_payload(base)?;
+                let raw = decode_object_sized(&bytes, base.dtype, base.len, &base.digest)?;
+                self.base_cache = Some((base.clone(), raw));
+            }
+            let (_, raw) = self.base_cache.as_ref().expect("base was verified");
+            decode_delta_sized(&encoded, raw, object.dtype, object.len, &object.digest)
         } else {
             decode_object_sized(&encoded, object.dtype, object.len, &object.digest)
         }
@@ -515,12 +523,33 @@ fn repair_stripes(
             reach[base] += 1;
         }
     }
-    let mut order: Vec<_> = (0..objects.len()).collect();
-    order.sort_unstable_by_key(|&id| (std::cmp::Reverse(reach[id]), objects[id].encoded_len, id));
+    let mut buckets = BTreeMap::<usize, Vec<usize>>::new();
+    for (id, object) in objects.iter().enumerate() {
+        if object.encoded_len as u64 <= budget {
+            buckets
+                .entry(object.encoded_len.next_power_of_two())
+                .or_default()
+                .push(id);
+        }
+    }
+    for bucket in buckets.values_mut() {
+        bucket.sort_unstable_by_key(|&id| (std::cmp::Reverse(reach[id]), id));
+    }
+    let mut batches: Vec<_> = buckets
+        .values()
+        .flat_map(|objects| objects.chunks(STRIPE))
+        .collect();
+    batches.sort_by_cached_key(|batch| {
+        (
+            std::cmp::Reverse(batch.iter().map(|&id| reach[id]).sum::<usize>()),
+            std::cmp::Reverse(reach[batch[0]]),
+            batch[0],
+        )
+    });
     let mut remaining = budget;
     let mut references = Vec::new();
     let mut protected = HashMap::new();
-    for batch in order.chunks(STRIPE) {
+    for batch in batches {
         let width = batch
             .iter()
             .map(|&id| objects[id].encoded_len)

@@ -982,7 +982,7 @@ fn canonical_layout_shares_objects_and_restores_original_axis_order() {
     let digest = f.pack(&canonical, &[rule], "canonical.pack");
     f.put(
         "source-map.json",
-        json!({"version":1,"blocks":[{"shape":[2,3,2],"order":[2,0,1],"big_endian":true}]})
+        json!({"version":1,"layout_sha256":hash(&f.get("layout.json")),"blocks":[{"shape":[2,3,2],"order":[2,0,1],"big_endian":true}]})
             .to_string(),
     );
     f.put("physical", &alternate);
@@ -1010,7 +1010,7 @@ fn canonical_layout_shares_objects_and_restores_original_axis_order() {
     assert_eq!(f.get("repacked"), alternate);
     f.put(
         "bad-map.json",
-        json!({"version":1,"blocks":[{"shape":[2,3,2],"order":[0,0,2]}]}).to_string(),
+        json!({"version":1,"layout_sha256":hash(&f.get("layout.json")),"blocks":[{"shape":[2,3,2],"order":[0,0,2]}]}).to_string(),
     );
     fail(
         f.run(&[
@@ -1022,6 +1022,22 @@ fn canonical_layout_shares_objects_and_restores_original_axis_order() {
             "bad-output",
         ]),
         "permutation",
+    );
+    assert!(!f.0.join("bad-output").exists());
+
+    let mut mismatched_map: Value = serde_json::from_slice(&f.get("source-map.json")).unwrap();
+    mismatched_map["layout_sha256"] = json!("01".repeat(32));
+    f.put("mismatched-map.json", mismatched_map.to_string());
+    fail(
+        f.run(&[
+            "layout",
+            "denormalize",
+            "layout.json",
+            "mismatched-map.json",
+            "normalized",
+            "bad-output",
+        ]),
+        "layout map SHA-256",
     );
     assert!(!f.0.join("bad-output").exists());
 }
@@ -1069,6 +1085,13 @@ fn native_codec_preserves_every_bit_pattern_and_rejects_invalid_payloads() {
     f.put("small", [0x0f, 0xff]);
     pass(f.run(&["native", "encode", "f16", "small", "raw-envelope"]));
     assert_eq!(f.get("raw-envelope")[9], 0);
+    let mut trailing = f.get("residual-packed");
+    trailing.push(0);
+    f.put("native-trailing", trailing);
+    fail(
+        f.run(&["native", "decode", "native-trailing", "must-not-exist"]),
+        "Zstd frame",
+    );
     let mut wrong_len = f.get("raw-envelope");
     wrong_len[10..14].copy_from_slice(&u32::MAX.to_le_bytes());
     f.put("invalid-length", wrong_len);
@@ -1134,6 +1157,12 @@ fn authenticated_range_read_fetches_one_index_page_and_one_payload() {
     );
     assert_eq!(i_reads.borrow().len(), 4); // header, footer, root, one page
     assert_eq!(a_reads.borrow().len(), 2); // header and payload
+    assert_eq!(
+        archive.read_block("snapshot", 73).unwrap(),
+        data[73 * 128..74 * 128]
+    );
+    assert_eq!(i_reads.borrow().len(), 4); // reuse the verified index page
+
     let page = i_reads.borrow().last().unwrap().start;
     let mut corrupt = index_bytes;
     corrupt[page] ^= 1;
@@ -1161,9 +1190,13 @@ fn range_repair_recovers_damaged_delta_base_and_fails_closed_beyond_budget() {
     let base = random_bytes(27, 16384);
     let mut changed = base.clone();
     changed[8192] ^= 7;
-    let layout = [span("k.0", base.len(), "bf16")];
-    let base_sha = f.pack(&base, &layout, "base");
-    let target_sha = f.pack(&changed, &layout, "target");
+    let peer = random_bytes(111, base.len());
+    let layout = [
+        span("k.0", base.len(), "bf16"),
+        span("k.1", peer.len(), "bf16"),
+    ];
+    let base_sha = f.pack(&[base.clone(), peer.clone()].concat(), &layout, "base");
+    let target_sha = f.pack(&[changed.clone(), peer].concat(), &layout, "target");
     let index = pass(f.run(&[
         "archive",
         "pack",
@@ -1213,8 +1246,8 @@ fn range_repair_recovers_damaged_delta_base_and_fails_closed_beyond_budget() {
         "repaired",
     ]));
     assert_eq!(f.get("repaired"), changed);
-    let delta_offset = raw_index["objects"][1]["offset"].as_u64().unwrap() as usize;
-    archive[delta_offset] ^= 0x10;
+    let peer_offset = raw_index["objects"][1]["offset"].as_u64().unwrap() as usize;
+    archive[peer_offset] ^= 0x10;
     f.put("two-damaged", archive);
     fail(
         f.run(&[
@@ -1314,4 +1347,101 @@ fn archive_token_range_fetches_only_intersecting_tensor_pages() {
         "no tensor blocks",
     );
     assert!(!f.0.join("out-of-range").exists());
+}
+
+#[test]
+fn adaptive_plan_prefers_better_warm_base_and_sends_a_target_base_once() {
+    let f = Fixture::new();
+    let near = random_bytes(642, 16384);
+    let mut middle = near.clone();
+    middle[808] ^= 5;
+    let mut far = near.clone();
+    for (byte, mask) in far.iter_mut().zip(random_bytes(813, 750)) {
+        *byte ^= mask;
+    }
+    let mut target_b = far.clone();
+    target_b[813] ^= 64;
+    let mut target_c = far.clone();
+    target_c[1000] ^= 8;
+    let spans = [
+        span("key.0", near.len(), "bf16"),
+        span("key.1", near.len(), "bf16"),
+        span("key.2", near.len(), "bf16"),
+    ];
+    let far_sha = f.pack(&far.repeat(3), &spans, "far");
+    let near_sha = f.pack(
+        &[near.clone(), far.clone(), far.clone()].concat(),
+        &spans,
+        "near",
+    );
+    let target_sha = f.pack(&[middle.clone(), target_b, target_c].concat(), &spans, "t");
+    let far_digest = manifest_block(&f, "far", 0)["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let near_digest = manifest_block(&f, "near", 0)["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fs::create_dir(f.0.join("warm")).unwrap();
+    for id in [&far_digest, &near_digest] {
+        f.put(Path::new("warm").join(id), f.get(Path::new("src").join(id)));
+    }
+    pass(f.run(&[
+        "plan-adaptive",
+        "t",
+        &target_sha,
+        "id.json",
+        "src",
+        "warm",
+        "out",
+        "p",
+        "0",
+        "0",
+        "far",
+        &far_sha,
+        "near",
+        &near_sha,
+    ]));
+    assert_eq!(manifest_block(&f, "p", 0)["base"], near_digest);
+
+    let mut a = near.clone();
+    a[777] ^= 32;
+    let mut b = near.clone();
+    b[1700] ^= 12;
+    let takes_base_sha = f.pack(&[near.clone(), a, b].concat(), &spans, "targets");
+    let uses_target_sha = f.pack(
+        &[far.clone(), near.clone(), near].concat(),
+        &spans,
+        "uses-target",
+    );
+    fs::create_dir(f.0.join("far-only")).unwrap();
+    f.put(
+        Path::new("far-only").join(&far_digest),
+        f.get(Path::new("src").join(&far_digest)),
+    );
+    let response: Value = serde_json::from_str(&pass(f.run(&[
+        "plan-adaptive",
+        "targets",
+        &takes_base_sha,
+        "id.json",
+        "src",
+        "far-only",
+        "shared",
+        "shared-plan",
+        "0",
+        "0",
+        "uses-target",
+        &uses_target_sha,
+    ])))
+    .unwrap();
+    assert!(manifest_block(&f, "shared-plan", 0)["base"].is_null());
+    let objects = response["plan"]["objects"].as_array().unwrap();
+    assert_eq!(objects.len(), 3);
+    assert_eq!(objects[0]["name"], near_digest);
+    assert!(
+        objects[1..]
+            .iter()
+            .all(|obj| obj["name"].as_str().unwrap().ends_with(".delta"))
+    );
 }

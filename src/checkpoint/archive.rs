@@ -419,7 +419,7 @@ fn checked_object(file: &mut File, objects: &[Object], id: usize) -> Result<Chec
         let bytes = read_range(file, base.offset, base.encoded_len)?;
         let raw = decode_object_sized(&bytes, base.dtype, base.len, &base.digest)?;
         (
-            decode_delta_sized(&encoded, raw, object.dtype, object.len, &object.digest)?,
+            decode_delta_sized(&encoded, &raw, object.dtype, object.len, &object.digest)?,
             Some(bytes),
         )
     } else {

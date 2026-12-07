@@ -5,12 +5,16 @@ use std::{
 
 use serde::Deserialize;
 
-use super::{Layout, MAX_FORMAT, open_regular, read_json, validate_layout, write_staged};
+use super::{
+    Layout, MAX_FORMAT, digest, open_regular, read_bounded, read_json, validate_layout,
+    write_staged,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayoutMap {
     version: u32,
+    layout_sha256: String,
     blocks: Vec<Option<Mapping>>,
 }
 
@@ -51,7 +55,7 @@ impl Mapping {
         strides: [usize; 3],
     ) {
         let [tokens, heads, channels] = self.shape;
-        if strides[2] == width && !self.big_endian {
+        if strides[2] == width {
             let row_bytes = channels * width;
             for token in 0..tokens {
                 for head in 0..heads {
@@ -62,7 +66,23 @@ impl Mapping {
                     } else {
                         (canonical, physical)
                     };
-                    output[dst..dst + row_bytes].copy_from_slice(&input[src..src + row_bytes]);
+                    let destination = &mut output[dst..dst + row_bytes];
+                    destination.copy_from_slice(&input[src..src + row_bytes]);
+                    if self.big_endian {
+                        match width {
+                            2 => destination
+                                .as_chunks_mut::<2>()
+                                .0
+                                .iter_mut()
+                                .for_each(|word| word.reverse()),
+                            4 => destination
+                                .as_chunks_mut::<4>()
+                                .0
+                                .iter_mut()
+                                .for_each(|word| word.reverse()),
+                            _ => unreachable!("validated native tensor width"),
+                        }
+                    }
                 }
             }
             return;
@@ -98,8 +118,12 @@ pub(super) fn convert(
     output: &Path,
     normalize: bool,
 ) -> Result<(), String> {
-    let layout: Layout = read_json(layout, MAX_FORMAT)?;
+    let bytes = read_bounded(layout, MAX_FORMAT)?;
     let map: LayoutMap = read_json(map, MAX_FORMAT)?;
+    if map.layout_sha256 != digest(&bytes) {
+        return Err("layout map SHA-256 does not match checkpoint layout".into());
+    }
+    let layout: Layout = serde_json::from_slice(&bytes).map_err(|err| err.to_string())?;
     let size = validate_layout(
         layout.version,
         &layout.identity,
