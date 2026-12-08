@@ -4,6 +4,8 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-08
+
 ### Added
 
 - Add opt-in bounded parallel workers for independent checkpoint packing and verified v1/v2 restore through `--jobs`.
