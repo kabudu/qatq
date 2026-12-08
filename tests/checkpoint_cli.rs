@@ -97,6 +97,170 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn parallel_pack_and_restore_match_serial_objects_and_manifests() {
+    let f = Fixture::new();
+    let ordinary: Vec<_> = (1..=11).map(|id| random_bytes(id, 8192)).collect();
+    let mut payloads = ordinary.iter().collect::<Vec<_>>();
+    payloads.push(&ordinary[0]);
+    let spans = payloads
+        .iter()
+        .enumerate()
+        .map(|(i, raw)| {
+            span(
+                &format!("kv.{i}"),
+                raw.len(),
+                ["f16", "bf16", "bytes"][i % 3],
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut spans = spans;
+    spans[11]["dtype"] = json!("f16");
+    let input = payloads
+        .iter()
+        .flat_map(|raw| raw.iter().copied())
+        .collect::<Vec<_>>();
+    let serial = f.pack(&input, &spans, "serial");
+    fail(
+        f.run(&[
+            "pack",
+            "layout.json",
+            "input",
+            "bad-store",
+            "bad-manifest",
+            "--jobs",
+            "17",
+        ]),
+        "checkpoint --jobs",
+    );
+    assert!(!f.0.join("bad-store").exists());
+
+    let packed = pass(f.run(&[
+        "pack",
+        "layout.json",
+        "input",
+        "workers",
+        "parallel",
+        "--jobs",
+        "4",
+    ]));
+    assert_eq!(packed.trim(), serial);
+    assert_eq!(f.get("parallel"), f.get("serial"));
+    let digests: Vec<String> = fs::read_dir(f.0.join("src"))
+        .unwrap()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(digests.len(), ordinary.len());
+    assert_eq!(
+        fs::read_dir(f.0.join("workers")).unwrap().count(),
+        digests.len()
+    );
+    for digest in &digests {
+        assert_eq!(
+            f.get(Path::new("src").join(digest)),
+            f.get(Path::new("workers").join(digest))
+        );
+    }
+    pass(f.run(&[
+        "restore",
+        "serial",
+        &serial,
+        "id.json",
+        "workers",
+        "parallel.raw",
+        "--jobs",
+        "4",
+    ]));
+    assert_eq!(f.get("parallel.raw"), input);
+    pass(f.run(&[
+        "restore",
+        "parallel",
+        &serial,
+        "id.json",
+        "workers",
+        "serial.raw",
+    ]));
+    assert_eq!(f.get("serial.raw"), input);
+
+    let m: Value = serde_json::from_slice(&f.get("parallel")).unwrap();
+    let object = m["blocks"][10]["digest"].as_str().unwrap();
+    f.put(Path::new("workers").join(object), [3, 4, 5]);
+    for (output, preserved) in [("failed.raw", false), ("parallel.raw", true)] {
+        fail(
+            f.run(&[
+                "restore", "parallel", &serial, "id.json", "workers", output, "--jobs", "4",
+            ]),
+            "invalid object",
+        );
+        if preserved {
+            assert_eq!(f.get(output), input);
+        } else {
+            assert!(!f.0.join(output).exists());
+        }
+    }
+}
+
+#[test]
+fn parallel_restore_resolves_v2_deltas_in_manifest_order() {
+    let f = Fixture::new();
+    let block_size = 8192;
+    let original: Vec<_> = (10..16)
+        .flat_map(|seed| random_bytes(seed, block_size))
+        .collect();
+    let spans: Vec<_> = (0..6)
+        .map(|i| span(&format!("kv.{i}"), block_size, "bf16"))
+        .collect();
+    let digest = f.pack(&original, &spans, "base");
+    let mut changed = original;
+    for (pos, block) in changed.chunks_exact_mut(block_size).enumerate() {
+        block[pos] ^= 1;
+    }
+    f.put("input", &changed);
+    let delta = pass(f.run(&[
+        "pack-delta",
+        "layout.json",
+        "input",
+        "src",
+        "delta",
+        "base",
+        &digest,
+    ]));
+    let manifest: Value = serde_json::from_slice(&f.get("delta")).unwrap();
+    assert_eq!(manifest["version"], 2);
+    assert!(
+        manifest["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|b| b["base"].is_string())
+    );
+    pass(f.run(&[
+        "restore",
+        "delta",
+        delta.trim(),
+        "id.json",
+        "src",
+        "restored",
+        "--jobs",
+        "3",
+    ]));
+    assert_eq!(f.get("restored"), changed);
+    fail(
+        f.run(&[
+            "restore",
+            "delta",
+            delta.trim(),
+            "id.json",
+            "src",
+            "bad",
+            "--jobs",
+            "0",
+        ]),
+        "checkpoint --jobs",
+    );
+    assert!(!f.0.join("bad").exists());
+}
+
+#[test]
 fn incremental_pull_keeps_verified_progress_and_reads_only_selected_block() {
     let f = Fixture::new();
     let a = vec![0; 4096];

@@ -4,6 +4,7 @@ mod adaptive;
 pub mod archive;
 mod layout;
 pub mod native;
+mod parallel;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -81,7 +82,7 @@ struct Layout {
     spans: Vec<Span>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Block {
     span: Span,
@@ -113,7 +114,7 @@ qatq checkpoint archive --help
 qatq checkpoint layout <normalize|denormalize> <layout.json> <map.json> <input> <output>
 qatq checkpoint native encode <f16|bf16> <input> <output>
 qatq checkpoint native decode <input> <output>
-qatq checkpoint pack <layout.json> <input> <store> <manifest.json>
+qatq checkpoint pack <layout.json> <input> <store> <manifest.json> [--jobs <1-16>]
 qatq checkpoint pack-delta <layout.json> <input> <store> <manifest.json> <base-manifest.json> <base-sha256>
 qatq checkpoint plan-adaptive <manifest> <sha> <identity> <source-store> <receiver-store> <new-store> <output-manifest> <request-cost-bytes> <delta-cost-bytes> [<v1-base-manifest> <sha> ...]
 qatq checkpoint plan <manifest.json> <manifest-sha256> <identity.json> <source-store> <store>
@@ -122,12 +123,23 @@ qatq checkpoint pull <manifest.json> <manifest-sha256> <identity.json> <source-s
 qatq checkpoint verify <manifest.json> <manifest-sha256> <identity.json> <store>
 qatq checkpoint read <manifest.json> <manifest-sha256> <identity.json> <store> <block-index> <output>
 qatq checkpoint recover <manifest.json> <manifest-sha256> <identity.json> <source-store> <store> <output>
-qatq checkpoint restore <manifest.json> <manifest-sha256> <identity.json> <store> <output>";
+qatq checkpoint restore <manifest.json> <manifest-sha256> <identity.json> <store> <output> [--jobs <1-16>]";
 
 #[doc(hidden)]
 pub fn run_cli(args: &[String]) -> Result<(), String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
-    match args.as_slice() {
+    let (args, jobs) = match args.as_slice() {
+        ["pack", _, _, _, _, "--jobs", jobs] | ["restore", _, _, _, _, _, "--jobs", jobs] => {
+            let jobs = jobs
+                .parse::<usize>()
+                .ok()
+                .filter(|jobs| (1..=parallel::MAX_JOBS).contains(jobs))
+                .ok_or("checkpoint --jobs must be between 1 and 16")?;
+            (&args[..args.len() - 2], jobs)
+        }
+        _ => (args.as_slice(), 1),
+    };
+    match args {
         [] | ["--help"] | ["-h"] => {
             println!("{HELP}");
             Ok(())
@@ -156,6 +168,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
                 Path::new(store),
                 Path::new(manifest),
                 None,
+                jobs,
             )?;
             println!("{digest}");
             Ok(())
@@ -175,6 +188,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
                 Path::new(store),
                 Path::new(manifest),
                 Some((Path::new(base), base_digest)),
+                1,
             )?;
             println!("{digest}");
             Ok(())
@@ -261,9 +275,13 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
         }
         ["restore", manifest, digest, identity, store, output] => {
             let manifest = load_manifest(Path::new(manifest), digest, Path::new(identity))?;
-            restore(&manifest, Path::new(output), |block| {
-                read_resolved(Path::new(store), block)
-            })
+            let store = Path::new(store);
+            let output = Path::new(output);
+            if jobs > 1 && manifest.blocks.len() > 1 {
+                parallel::restore(&manifest, store, output, jobs)
+            } else {
+                restore(&manifest, output, |block| read_resolved(store, block))
+            }
         }
         _ => Err(HELP.to_string()),
     }
@@ -798,6 +816,7 @@ fn pack(
     store: &Path,
     output: &Path,
     base: Option<(&Path, &str)>,
+    jobs: usize,
 ) -> Result<String, String> {
     let layout: Layout = read_json(layout, MAX_FORMAT)?;
     let expected_len = validate_layout(
@@ -822,29 +841,27 @@ fn pack(
     }
     ensure_store(store)?;
     let mut input = io::BufReader::new(input);
-    let mut blocks = Vec::with_capacity(layout.spans.len());
-    let mut raw = Vec::new();
-    let mut representations = HashMap::new();
-    for span in layout.spans {
-        raw.resize(span.len, 0);
-        input
-            .read_exact(&mut raw)
-            .map_err(|err| format!("read checkpoint: {err}"))?;
-        let mut block = Block {
-            digest: block_digest(span.dtype, &raw),
-            span,
-            base: None,
-        };
-        if let Some(previous) = representations.get(&block.digest) {
-            block.base = Option::<String>::clone(previous);
-        } else {
-            if !have(store, &block)? {
-                block.base = store_new_block(store, &block, &raw, bases.get(&block.span).copied())?;
+    let blocks = if jobs > 1 && layout.spans.len() > 1 {
+        parallel::pack(store, &mut input, layout.spans, jobs)?
+    } else {
+        let mut blocks = Vec::with_capacity(layout.spans.len());
+        let mut raw = Vec::new();
+        let mut representations = HashMap::new();
+        for span in layout.spans {
+            let mut block = read_pack_block(&mut input, span, &mut raw)?;
+            if let Some(previous) = representations.get(&block.digest) {
+                block.base = Option::<String>::clone(previous);
+            } else {
+                if !have(store, &block)? {
+                    block.base =
+                        store_new_block(store, &block, &raw, bases.get(&block.span).copied())?;
+                }
+                representations.insert(block.digest.clone(), block.base.clone());
             }
-            representations.insert(block.digest.clone(), block.base.clone());
+            blocks.push(block);
         }
-        blocks.push(block);
-    }
+        blocks
+    };
     if input.read(&mut [0]).map_err(|err| err.to_string())? != 0 {
         return Err("input grew while packing".into());
     }
@@ -858,6 +875,18 @@ fn pack(
         blocks,
     };
     publish_manifest(output, &manifest)
+}
+
+fn read_pack_block(input: &mut impl Read, span: Span, raw: &mut Vec<u8>) -> Result<Block, String> {
+    raw.resize(span.len, 0);
+    input
+        .read_exact(raw)
+        .map_err(|err| format!("read checkpoint: {err}"))?;
+    Ok(Block {
+        digest: block_digest(span.dtype, raw),
+        span,
+        base: None,
+    })
 }
 
 fn publish_manifest(output: &Path, manifest: &Manifest) -> Result<String, String> {

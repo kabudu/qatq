@@ -177,3 +177,10 @@ See the [running implementation and validation checklist](CHECKPOINT_V0_7.md).
 - [x] Cover exact restore, read bounds, cache reuse and atomic failure.
 - [x] Verify object-store performance against v0.7.0 and record the evidence.
 - [x] Evaluate layered compression and independent parallel block coding separately from the shipping format.
+
+
+## Parallel checkpoint blocks
+
+- [x] Add opt-in bounded workers to independent packing and verified restore.
+- [x] Test exact wire compatibility, deduplication and atomic failure.
+- [x] Measure real checkpoint CLI performance and evaluate reversible row transforms.

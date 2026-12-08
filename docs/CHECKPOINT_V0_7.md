@@ -213,6 +213,45 @@ block with an even byte length. Use `f16` or `TensorDType::F16` for binary16.
 The existing checkpoint encoder continues to use its established default. Run `cargo run --release --example checkpoint_native_bench -- layout.json checkpoint.state`
 to compare both encoders and decoders on an identical set of blocks.
 
+## Parallel packing and restore
+
+For a local checkpoint store, add `--jobs` after the output path to process
+independent objects concurrently. The default is one worker. The accepted
+range is 1 through 16. Start with four workers and measure on your storage.
+
+```sh
+sha=$(qatq checkpoint pack layout.json snapshot.raw store checkpoint.manifest --jobs 4)
+qatq checkpoint restore checkpoint.manifest "$sha" identity.json store restored.raw --jobs 4
+cmp snapshot.raw restored.raw
+```
+
+Parallel `pack` uses the same independent object representation and orders the
+manifest as the layout specifies. Repeated content is packed once. Parallel
+`restore` resolves both v1 and v2 manifests, verifies each decoded block and
+writes in manifest order. A failed restore leaves an existing output intact
+and publishes no partial file. A failed pack can leave complete reusable
+objects, and publishes no incomplete manifest. Worker batches hold at most
+one block per worker, with up to 1 MiB of raw block data each, plus codec and
+I/O buffers. `pack-delta`, `pull`, `recover`, and archive commands retain
+their existing execution paths.
+
+### Measured local checkpoint performance
+
+The same captured Qwen2.5-0.5B-Instruct state was packed into an empty local
+store and restored on Apple M4. Each dtype was 6,263,340 bytes with 769
+objects. The medians cover nine timed interleaved runs per worker count.
+Timings include CLI startup and publication. The benchmark checked each
+manifest, encoded object and restore against the serial reference.
+
+| Dtype | Workers | Pack median | Restore median |
+| --- | ---: | ---: | ---: |
+| f16 | 1 | 120.94 ms | 33.07 ms |
+| f16 | 4 | 71.12 ms | 21.05 ms |
+| f16 | 8 | 67.42 ms | 19.51 ms |
+| bf16 | 1 | 123.40 ms | 35.43 ms |
+| bf16 | 4 | 74.40 ms | 24.36 ms |
+| bf16 | 8 | 72.03 ms | 20.01 ms |
+
 ## Validation evidence
 
 Both real Qwen2.5 native cache replays used the same partially warm receiver for
@@ -273,3 +312,17 @@ inflating a complete group to recover one of its blocks. The experiment
 supports evaluating bounded parallel work on independent existing objects
 first. Better compression can be evaluated using reversible transforms
 before entropy coding. The v0.7.1 restore changes use the existing format.
+
+
+### Reversible transforms before entropy coding
+
+A follow-up used the known token width in each of the same 768 typed
+f16 and bf16 blocks. It tested QATQ's existing shape hint and forced
+row XOR and wrapping subtraction before running the exact codec. Every
+transformed block round-tripped. Forced transforms were charged five bytes
+for the mode and stride. The existing hint selected the same sizes as
+ordinary exact encoding. Choosing the smallest result after running every
+candidate would save at most 0.32% for f16 and approximately 0.002% for
+bf16 on these captures. Both forced transforms increased total bytes when
+applied across all blocks. Parallel pack and restore use the established
+exact representation.
