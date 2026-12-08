@@ -4,6 +4,10 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+### Added
+
+- Add opt-in bounded parallel workers for independent checkpoint packing and verified v1/v2 restore through `--jobs`.
+
 ### Changed
 
 - Combine nearby payload and delta-base reads during selective archive restores, with bounded gap reads, verified caches, and exact-read fallback before parity repair.
