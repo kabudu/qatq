@@ -167,3 +167,13 @@ storage and selective restore implementation.
 ## Exact checkpoint extensions for v0.7
 
 See the [running implementation and validation checklist](CHECKPOINT_V0_7.md).
+
+
+## QATQ 0.7.1 - Faster selective archive restores
+
+- [x] Coalesce adjacent payload reads without changing the archive format or restore commands.
+- [x] Keep bounded caches of authenticated pages and verified independent bases.
+- [x] Retry precise reads after a failed combined read, with existing parity-backed repair.
+- [x] Cover exact restore, read bounds, cache reuse and atomic failure.
+- [x] Verify object-store performance against v0.7.0 and record the evidence.
+- [x] Evaluate layered compression and independent parallel block coding separately from the shipping format.

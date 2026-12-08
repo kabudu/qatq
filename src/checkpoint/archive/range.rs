@@ -1,7 +1,7 @@
 //! Authenticated partial reads and optional repair for an existing archive.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     fs::File,
     io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     ops::Range,
@@ -21,6 +21,11 @@ const MAGIC: &[u8; 8] = b"QATQIDX1";
 const PAGE_BLOCKS: usize = 64;
 const MAX_PAGE: usize = 128 * 1024;
 const STRIPE: usize = 8;
+const CACHE_ENTRIES: usize = 4;
+const READ_WINDOW: usize = 8;
+const MAX_READ: u64 = 4 * 1024 * 1024;
+const MAX_GAP: u64 = 4 * 1024;
+const MAX_OVERFETCH: u64 = 16 * 1024;
 
 /// Fills a requested byte range from an immutable object. A short read must be
 /// reported as an error. Implementations can read remote ranges or local files.
@@ -113,6 +118,10 @@ struct Payload {
 }
 
 impl Payload {
+    fn range(&self) -> Range<u64> {
+        self.offset..self.offset + self.encoded_len as u64
+    }
+
     fn within(&self, end: u64, stripes: usize, delta: bool) -> bool {
         let width = self
             .dtype
@@ -157,8 +166,8 @@ pub struct RangeArchive<I, A> {
     archive: A,
     root: Root,
     root_offset: u64,
-    base_cache: Option<(Payload, Vec<u8>)>,
-    page_cache: Option<(usize, usize, Arc<[Entry]>)>,
+    base_cache: VecDeque<(Payload, Arc<Vec<u8>>)>,
+    page_cache: VecDeque<(usize, usize, Arc<[Entry]>)>,
 }
 
 impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
@@ -202,8 +211,8 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
             archive,
             root,
             root_offset,
-            base_cache: None,
-            page_cache: None,
+            base_cache: VecDeque::new(),
+            page_cache: VecDeque::new(),
         })
     }
 
@@ -214,7 +223,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
     pub fn read_block(&mut self, snapshot: &str, block: usize) -> Result<Vec<u8>, ArchiveError> {
         let id = self.snapshot(snapshot, block..block.saturating_add(1))?;
         let page = self.page(id, block / PAGE_BLOCKS)?;
-        Ok(self.read_entry(&page[block % PAGE_BLOCKS])?)
+        Ok(self.read_entry(&page[block % PAGE_BLOCKS], &[])?)
     }
 
     /// Restore a nonempty half-open range of block indices to a new file.
@@ -235,11 +244,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
                 let page = self.page(id, p)?;
                 let start = blocks.start.saturating_sub(p * PAGE_BLOCKS);
                 let stop = (blocks.end - p * PAGE_BLOCKS).min(page.len());
-                for entry in &page[start..stop] {
-                    output
-                        .write_all(&self.read_entry(entry)?)
-                        .map_err(io_error)?;
-                }
+                self.write_entries(page[start..stop].iter(), &mut output)?;
             }
             output.flush().map_err(io_error)
         })?;
@@ -279,17 +284,15 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
             let mut output = BufWriter::with_capacity(128 * 1024, file);
             let mut written = false;
             for page in pages {
-                for entry in self.page(id, page)?.iter() {
-                    if entry.span.name == tensor
-                        && entry.span.first_token < tokens.end
-                        && entry.span.first_token + entry.span.token_count > tokens.start
-                    {
-                        output
-                            .write_all(&self.read_entry(entry)?)
-                            .map_err(io_error)?;
-                        written = true;
-                    }
-                }
+                let entries = self.page(id, page)?;
+                written |= self.write_entries(
+                    entries.iter().filter(|entry| {
+                        entry.span.name == tensor
+                            && entry.span.first_token < tokens.end
+                            && entry.span.first_token + entry.span.token_count > tokens.start
+                    }),
+                    &mut output,
+                )?;
             }
             if !written {
                 return Err("no tensor blocks intersect token range".into());
@@ -313,10 +316,18 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
     }
 
     fn page(&mut self, id: usize, page: usize) -> Result<Arc<[Entry]>, String> {
-        if let Some((cached_id, cached_page, contents)) = &self.page_cache
-            && (*cached_id, *cached_page) == (id, page)
+        if let Some(position) = self
+            .page_cache
+            .iter()
+            .position(|(cached_id, cached_page, _)| (*cached_id, *cached_page) == (id, page))
         {
-            return Ok(Arc::clone(contents));
+            let entry = self
+                .page_cache
+                .remove(position)
+                .expect("matched cache entry");
+            let contents = Arc::clone(&entry.2);
+            self.page_cache.push_front(entry);
+            return Ok(contents);
         }
         let snapshot = &self.root.snapshots[id];
         let entries: Vec<Entry> = parse(&snapshot.pages[page].checked(&mut self.index)?)?;
@@ -345,28 +356,133 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
             return Err("invalid archived range page".into());
         }
         let entries: Arc<[Entry]> = entries.into();
-        self.page_cache = Some((id, page, Arc::clone(&entries)));
+        self.page_cache.push_front((id, page, Arc::clone(&entries)));
+        self.page_cache.truncate(CACHE_ENTRIES);
         Ok(entries)
     }
 
-    fn read_entry(&mut self, entry: &Entry) -> Result<Vec<u8>, String> {
-        let object = &entry.object;
-        let encoded = self.read_payload(object)?;
-        if let Some(base) = &entry.base {
-            if self.base_cache.as_ref().is_none_or(|(previous, _)| {
-                previous.digest != base.digest
-                    || previous.len != base.len
-                    || previous.dtype != base.dtype
-            }) {
-                let bytes = self.read_payload(base)?;
-                let raw = decode_object_sized(&bytes, base.dtype, base.len, &base.digest)?;
-                self.base_cache = Some((base.clone(), raw));
+    fn write_entries<'a>(
+        &mut self,
+        mut entries: impl Iterator<Item = &'a Entry>,
+        output: &mut impl Write,
+    ) -> Result<bool, String> {
+        let mut wrote = false;
+        let mut window = Vec::with_capacity(READ_WINDOW);
+        loop {
+            window.extend(entries.by_ref().take(READ_WINDOW));
+            if window.is_empty() {
+                return Ok(wrote);
             }
-            let (_, raw) = self.base_cache.as_ref().expect("base was verified");
-            decode_delta_sized(&encoded, raw, object.dtype, object.len, &object.digest)
-        } else {
-            decode_object_sized(&encoded, object.dtype, object.len, &object.digest)
+            let reads = self.prefetch(&window);
+            for entry in window.drain(..) {
+                output
+                    .write_all(&self.read_entry(entry, &reads)?)
+                    .map_err(io_error)?;
+            }
+            wrote = true;
         }
+    }
+
+    fn prefetch(&mut self, entries: &[&Entry]) -> Vec<ReadBuffer> {
+        if entries.len() < 2 {
+            return Vec::new();
+        }
+        let ranges = entries.iter().flat_map(|entry| {
+            let base = entry
+                .base
+                .as_ref()
+                .filter(|base| self.base_position(base).is_none());
+            std::iter::once(&entry.object).chain(base)
+        });
+        let mut requests: Vec<_> = ranges.map(Payload::range).collect();
+        requests.sort_unstable_by_key(|range| (range.start, range.end));
+
+        let mut reads = Vec::new();
+        let mut cursor = requests.into_iter().peekable();
+        while let Some(mut merged) = cursor.next() {
+            let mut count = 1;
+            let mut overfetch = 0;
+            while let Some(next) = cursor.peek() {
+                let end = merged.end.max(next.end);
+                let gap = next.start.saturating_sub(merged.end);
+                let len = end - merged.start;
+                if len > MAX_READ || gap > MAX_GAP || overfetch + gap > MAX_OVERFETCH.min(len / 9) {
+                    break;
+                }
+                overfetch += gap;
+                merged.end = end;
+                cursor.next();
+                count += 1;
+            }
+            // An isolated read stays on the exact-read path. A failed
+            // speculative read also leaves each selected object on that path.
+            if count > 1
+                && let Ok(bytes) = fetch(
+                    &mut self.archive,
+                    merged.start,
+                    (merged.end - merged.start) as usize,
+                )
+            {
+                reads.push(ReadBuffer {
+                    offset: merged.start,
+                    bytes,
+                });
+            }
+        }
+        reads
+    }
+
+    fn base_position(&self, base: &Payload) -> Option<usize> {
+        self.base_cache.iter().position(|(previous, _)| {
+            previous.digest == base.digest
+                && previous.len == base.len
+                && previous.dtype == base.dtype
+        })
+    }
+
+    fn read_entry(&mut self, entry: &Entry, reads: &[ReadBuffer]) -> Result<Vec<u8>, String> {
+        let object = &entry.object;
+        let Some(base) = &entry.base else {
+            return self.decode_payload(object, reads, |encoded| {
+                decode_object_sized(encoded, object.dtype, object.len, &object.digest)
+            });
+        };
+        let cached = if let Some(position) = self.base_position(base) {
+            self.base_cache
+                .remove(position)
+                .expect("matched cache entry")
+        } else {
+            let raw = self.decode_payload(base, reads, |encoded| {
+                decode_object_sized(encoded, base.dtype, base.len, &base.digest)
+            })?;
+            (base.clone(), Arc::new(raw))
+        };
+        let raw = Arc::clone(&cached.1);
+        self.base_cache.push_front(cached);
+        self.base_cache.truncate(CACHE_ENTRIES);
+        self.decode_payload(object, reads, |encoded| {
+            decode_delta_sized(encoded, &raw, object.dtype, object.len, &object.digest)
+        })
+    }
+
+    fn decode_payload(
+        &mut self,
+        payload: &Payload,
+        reads: &[ReadBuffer],
+        decode: impl Fn(&[u8]) -> Result<Vec<u8>, String>,
+    ) -> Result<Vec<u8>, String> {
+        if let Some(bytes) = reads.iter().find_map(|read| read.get(payload))
+            && payload
+                .protection
+                .as_ref()
+                .is_none_or(|p| digest(bytes) == p.sha)
+            && let Ok(raw) = decode(bytes)
+        {
+            return Ok(raw);
+        }
+        // Retry an exact read for a selected object if a larger read returned
+        // bad bytes. The exact path retains the original parity repair policy.
+        decode(&self.read_payload(payload)?)
     }
 
     fn read_payload(&mut self, p: &Payload) -> Result<Vec<u8>, String> {
@@ -410,6 +526,19 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
             return Err("reconstructed archive object failed authentication".into());
         }
         Ok(repaired)
+    }
+}
+
+struct ReadBuffer {
+    offset: u64,
+    bytes: Vec<u8>,
+}
+
+impl ReadBuffer {
+    fn get(&self, payload: &Payload) -> Option<&[u8]> {
+        let start = usize::try_from(payload.offset.checked_sub(self.offset)?).ok()?;
+        self.bytes
+            .get(start..start.checked_add(payload.encoded_len)?)
     }
 }
 

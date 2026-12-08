@@ -1162,8 +1162,15 @@ fn authenticated_range_read_fetches_one_index_page_and_one_payload() {
         data[73 * 128..74 * 128]
     );
     assert_eq!(i_reads.borrow().len(), 4); // reuse the verified index page
-
     let page = i_reads.borrow().last().unwrap().start;
+    for block in [0, 129, 72, 0, 129] {
+        assert_eq!(
+            archive.read_block("snapshot", block).unwrap(),
+            data[block * 128..(block + 1) * 128]
+        );
+    }
+    assert_eq!(i_reads.borrow().len(), 6); // only the two newly encountered pages
+
     let mut corrupt = index_bytes;
     corrupt[page] ^= 1;
     f.put("corrupt-pages", corrupt);
@@ -1184,6 +1191,226 @@ fn authenticated_range_read_fetches_one_index_page_and_one_payload() {
     assert!(!f.0.join("bad-output").exists());
 }
 
+#[derive(Clone, Copy)]
+enum BatchFault {
+    None,
+    Short,
+    Corrupt,
+}
+
+struct BatchReader {
+    source: TraceRead,
+    fault: BatchFault,
+}
+
+impl qatq::checkpoint::archive::RangeRead for BatchReader {
+    fn read_exact_at(&mut self, offset: u64, dest: &mut [u8]) -> std::io::Result<()> {
+        self.source.read_exact_at(offset, dest)?;
+        if dest.len() > 1025 {
+            match self.fault {
+                BatchFault::None => {}
+                BatchFault::Short => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                BatchFault::Corrupt => dest[1] ^= 1,
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn range_reads_coalesce_and_retry_only_selected_objects() {
+    use qatq::checkpoint::archive::RangeArchive;
+    let f = Fixture::new();
+    let data: Vec<_> = (1..=12).flat_map(|i| random_bytes(i, 1024)).collect();
+    let spans: Vec<_> = (0..12)
+        .map(|i| span(&format!("layer.{i}"), 1024, "bytes"))
+        .collect();
+    let digest = f.pack(&data, &spans, "manifest");
+    let index = pass(f.run(&[
+        "archive", "pack", "archive", "id.json", "snapshot", "manifest", &digest, "src",
+    ]));
+    let root = pass(f.run(&["archive", "index", "archive", index.trim(), "ranges"]));
+    let index = f.get("ranges");
+    let encoded = f.get("archive");
+
+    let cases = [
+        ("coalesced", BatchFault::None, 2),
+        ("short", BatchFault::Short, 10),
+        ("bad-bytes", BatchFault::Corrupt, 3),
+    ];
+    for (output, fault, expected_reads) in cases {
+        let trace = Default::default();
+        let mut archive = RangeArchive::open(
+            TraceRead {
+                bytes: index.clone(),
+                reads: Default::default(),
+            },
+            index.len() as u64,
+            BatchReader {
+                source: TraceRead {
+                    bytes: encoded.clone(),
+                    reads: std::rc::Rc::clone(&trace),
+                },
+                fault,
+            },
+            encoded.len() as u64,
+            root.trim(),
+        )
+        .unwrap();
+        archive
+            .restore_range("snapshot", 0..8, &f.0.join(output))
+            .unwrap();
+        assert_eq!(f.get(output), data[..8 * 1024]);
+        let reads = trace.borrow();
+        assert_eq!(reads.len(), expected_reads, "{output}: {reads:?}");
+        assert_eq!(reads[1], 8..8 + 8 * 1025);
+        assert!(
+            reads[2..]
+                .iter()
+                .all(|range| range.start >= 8 && range.end <= reads[1].end)
+        );
+    }
+
+    let mut damaged = encoded;
+    damaged[9 + 7 * 1025] ^= 1;
+    let mut archive = RangeArchive::open(
+        TraceRead {
+            bytes: index.clone(),
+            reads: Default::default(),
+        },
+        index.len() as u64,
+        TraceRead {
+            bytes: damaged.clone(),
+            reads: Default::default(),
+        },
+        damaged.len() as u64,
+        root.trim(),
+    )
+    .unwrap();
+    assert!(
+        archive
+            .restore_range("snapshot", 0..8, &f.0.join("must-not-exist"))
+            .is_err()
+    );
+    assert!(!f.0.join("must-not-exist").exists());
+}
+
+#[test]
+fn tensor_ranges_bound_extra_reads_and_ignore_damage_in_gaps() {
+    use qatq::checkpoint::archive::RangeArchive;
+    for (gap, expected_reads) in [(16, 2), (8192, 3)] {
+        let f = Fixture::new();
+        let first = random_bytes(431, 1024);
+        let last = random_bytes(632, 1024);
+        let data = [first.clone(), random_bytes(884, gap), last.clone()].concat();
+        let mut tail = span("key", 1024, "bytes");
+        tail["first_token"] = json!(1);
+        let spans = [span("key", 1024, "bytes"), span("gap", gap, "bytes"), tail];
+        let manifest = f.pack(&data, &spans, "manifest");
+        let index = pass(f.run(&[
+            "archive", "pack", "archive", "id.json", "snapshot", "manifest", &manifest, "src",
+        ]));
+        let root = pass(f.run(&["archive", "index", "archive", index.trim(), "ranges"]));
+        let index = f.get("ranges");
+        let mut archive = f.get("archive");
+        archive[8 + 1025 + 1] ^= 1;
+        let archive_len = archive.len() as u64;
+        let trace = Default::default();
+        let mut reader = RangeArchive::open(
+            TraceRead {
+                bytes: index.clone(),
+                reads: Default::default(),
+            },
+            index.len() as u64,
+            TraceRead {
+                bytes: archive,
+                reads: std::rc::Rc::clone(&trace),
+            },
+            archive_len,
+            root.trim(),
+        )
+        .unwrap();
+        reader
+            .restore_tensor_range("snapshot", "key", 0..2, &f.0.join("result"))
+            .unwrap();
+        assert_eq!(f.get("result"), [first, last].concat());
+        let reads = trace.borrow();
+        assert_eq!(reads.len(), expected_reads);
+        let expected_bytes = 8 + 2 * 1025 + if gap == 16 { gap + 1 } else { 0 };
+        assert_eq!(
+            reads.iter().map(std::ops::Range::len).sum::<usize>(),
+            expected_bytes
+        );
+    }
+}
+
+#[test]
+fn range_reads_cache_alternating_verified_delta_bases() {
+    use qatq::checkpoint::archive::RangeArchive;
+    let f = Fixture::new();
+    let block_len = 8192;
+    let a = random_bytes(451, block_len);
+    let b = random_bytes(652, block_len);
+    let base = [a.clone(), b.clone(), a, b].concat();
+    let mut changed = base.clone();
+    for (block, bytes) in changed.chunks_exact_mut(block_len).enumerate() {
+        bytes[8 + block] ^= 0x55;
+    }
+    let spans: Vec<_> = (0..4)
+        .map(|i| span(&format!("layer.{i}"), block_len, "bytes"))
+        .collect();
+    let base_sha = f.pack(&base, &spans, "base");
+    let target_sha = f.pack(&changed, &spans, "target");
+    let index = pass(f.run(&[
+        "archive",
+        "pack",
+        "archive",
+        "id.json",
+        "previous",
+        "base",
+        &base_sha,
+        "src",
+        "edited",
+        "target",
+        &target_sha,
+        "src",
+    ]));
+    let root = pass(f.run(&["archive", "index", "archive", index.trim(), "ranges"]));
+    let index = f.get("ranges");
+    let archive = f.get("archive");
+    let trace = Default::default();
+    let mut reader = RangeArchive::open(
+        TraceRead {
+            bytes: index.clone(),
+            reads: Default::default(),
+        },
+        index.len() as u64,
+        TraceRead {
+            bytes: archive.clone(),
+            reads: std::rc::Rc::clone(&trace),
+        },
+        archive.len() as u64,
+        root.trim(),
+    )
+    .unwrap();
+    for (block, expected) in changed.chunks_exact(block_len).enumerate() {
+        assert_eq!(reader.read_block("edited", block).unwrap(), expected);
+    }
+    let reads = trace.borrow();
+    assert_eq!(
+        reads.len(),
+        7,
+        "archive header, two independent bases and four deltas"
+    );
+    assert_eq!(
+        reads
+            .iter()
+            .filter(|range| range.len() == block_len + 1)
+            .count(),
+        2
+    );
+}
+
 #[test]
 fn range_repair_recovers_damaged_delta_base_and_fails_closed_beyond_budget() {
     let f = Fixture::new();
@@ -1196,7 +1423,7 @@ fn range_repair_recovers_damaged_delta_base_and_fails_closed_beyond_budget() {
         span("k.1", peer.len(), "bf16"),
     ];
     let base_sha = f.pack(&[base.clone(), peer.clone()].concat(), &layout, "base");
-    let target_sha = f.pack(&[changed.clone(), peer].concat(), &layout, "target");
+    let target_sha = f.pack(&[changed.clone(), peer.clone()].concat(), &layout, "target");
     let index = pass(f.run(&[
         "archive",
         "pack",
@@ -1242,10 +1469,10 @@ fn range_repair_recovers_damaged_delta_base_and_fails_closed_beyond_budget() {
         root.trim(),
         "edit",
         "0",
-        "1",
+        "2",
         "repaired",
     ]));
-    assert_eq!(f.get("repaired"), changed);
+    assert_eq!(f.get("repaired"), [changed, peer].concat());
     let peer_offset = raw_index["objects"][1]["offset"].as_u64().unwrap() as usize;
     archive[peer_offset] ^= 0x10;
     f.put("two-damaged", archive);
@@ -1315,7 +1542,7 @@ fn archive_token_range_fetches_only_intersecting_tensor_pages() {
         .unwrap();
     assert_eq!(f.get("result"), data[72 * 32..74 * 32]);
     assert_eq!(index_reads.borrow().len(), 4);
-    assert_eq!(archive_reads.borrow().len(), 3);
+    assert_eq!(archive_reads.borrow().len(), 2); // header and coalesced payload
     fail(
         f.run(&[
             "archive",
