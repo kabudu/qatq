@@ -4,6 +4,14 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+### Changed
+
+- Combine nearby payload and delta-base reads during selective archive restores, with bounded gap reads, verified caches, and exact-read fallback before parity repair.
+
+### Security
+
+- Require serde_json 1.0.157 or later for the fixes in RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+
 ## 0.7.0 - 2026-12-07
 
 See the [v0.7 checkpoint guide](docs/CHECKPOINT_V0_7.md) for commands, Rust usage, and limits.

@@ -74,11 +74,28 @@ Keep the companion root SHA-256 in trusted metadata together with the archive
 location. The Rust `RangeArchive` uses caller-provided `RangeRead` implementations
 over immutable archive and index objects. The CLI uses local files. Reads fetch a
 small directory, relevant 64-block authenticated pages, and the payload ranges
-needed for the selection. The reader reuses the most recently authenticated page.
-The caller supplies any transport-level batching. A tensor range emits whole
-verified blocks intersecting the token interval in snapshot order. The existing archive's snapshot
-and object limits still apply. A request that spans many pages fetches them in
-order and stages output until verification completes.
+needed for the selection. A tensor range emits whole verified blocks intersecting
+the token interval in snapshot order. The existing archive's snapshot and object
+limits apply. The reader stages output until verification completes.
+
+### Range restores in v0.7.1
+
+Use the existing commands and Rust API with the same archive, sidecar and root
+digest. For batch restores, the reader plans up to eight selected blocks at a
+time. It combines nearby encoded payload and base reads into contiguous
+requests of up to 4 MiB. Each combined request can include up to 16 KiB of
+unselected data and at most one extra byte per eight selected bytes. The
+reader keeps four authenticated pages and up to four verified independent
+bases, capped at 4 MiB of decoded base data.
+
+Each selected object is still verified independently. When a combined read
+fails or cannot verify a selected object, the reader retries the precise
+object range. If that exact read cannot verify a parity-protected object, the
+existing repair path applies. Bytes included only to bridge a gap are never
+restored or used for verification. Single-block reads use precise requests.
+Caller-supplied readers still open immutable objects and provide exact
+positional reads. They can use one HTTP Range GET per request without a
+multipart API.
 
 Build a companion with parity to let the same restore commands repair a
 protected object during a read. Use the root returned by this build.
@@ -125,6 +142,32 @@ fn restore_keys(trusted_root: &str) -> Result<(), Box<dyn std::error::Error>> {
 
 Use `read_block` to return one block as bytes or `restore_range` to write
 a block interval to a new file.
+
+### v0.7.1 range restore measurements
+
+An Apple M4 client restored ranges from the same indexed f16 and bf16
+Qwen2.5-0.5B-Instruct captures in SeaweedFS 4.57 over loopback HTTP. Both
+versions used the same persistent positional reader. The table shows 20
+interleaved, cold-reader trials per cell with 8 ms of delay added per GET.
+Timing includes opening the archive and publishing the restored file.
+Every trial was compared byte-for-byte with the original range.
+
+| Dtype | Requested blocks | GETs, v0.7.0 to candidate | Response body bytes, both | Restore p95, v0.7.0 to candidate |
+| --- | ---: | ---: | ---: | ---: |
+| f16 | 64 | 73 to 21 | 458,181 | 900 to 262 ms |
+| bf16 | 64 | 73 to 21 | 382,797 | 1,008 to 272 ms |
+| f16 | 128 | 141 to 37 | 903,242 | 1,927 to 489 ms |
+| bf16 | 128 | 141 to 37 | 743,448 | 1,722 to 466 ms |
+
+On loopback without added delay, 64-block p95 fell from 42.8 to 20.2 ms
+for f16 and 56.8 to 16.8 ms for bf16. A single block used six GETs and
+the same body bytes in each version. Local-file single-block p95 moved
+from 0.281 to 0.284 ms for f16 and held at 0.292 ms for bf16. One
+loopback 128-block run per version and dtype showed peak process RSS
+changing from 4.58 to 4.69 MiB for f16 and 4.55 to 4.64 MiB for bf16.
+These are local S3-compatible measurements, with the delayed trials
+modelling network cost. Production object-store latency will vary.
+
 
 ## Reversible layout maps
 
@@ -207,4 +250,26 @@ planner count marginal savings, reuse authenticated index pages, and apply a
 decoded XOR delta without cloning the base. The native path reuses the existing
 NEON byte-plane kernels and rejects mismatched Zstd lengths and frame boundaries
 before decoding. The layout map pins the canonical layout digest. Additional x86
-SIMD kernels and WAN range batching remain follow-up work.
+SIMD kernels remain follow-up work. The v0.7.1 reader implements bounded range coalescing.
+
+
+### Layered and parallel compression experiment
+
+An in-memory prototype ran the existing exact codec on 768 typed blocks
+per capture. Blocks were batched in groups of 16, with one or four workers
+processing independent groups in deterministic order. The optional second
+layer used level-1 Zstd on each group of already compressed blocks and
+kept the smaller representation. All variants restored the original bits.
+The timings are medians from nine interleaved runs on Apple M4.
+
+| Dtype | One worker encode / decode | Four workers encode / decode | Four workers with second layer | Extra bytes saved by layer |
+| --- | ---: | ---: | ---: | ---: |
+| f16 | 17.83 / 10.02 ms | 6.61 / 3.38 ms | 7.04 / 3.37 ms | 0.69% |
+| bf16 | 22.12 / 10.43 ms | 7.30 / 3.52 ms | 8.09 / 3.50 ms | 0.80% |
+
+Parallel groups alone produced the same encoded sizes as the serial
+baseline. The second layer added encode time and requires reading and
+inflating a complete group to recover one of its blocks. The experiment
+supports evaluating bounded parallel work on independent existing objects
+first. Better compression can be evaluated using reversible transforms
+before entropy coding. The v0.7.1 restore changes use the existing format.
