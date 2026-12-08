@@ -179,6 +179,16 @@ See the [running implementation and validation checklist](CHECKPOINT_V0_7.md).
 - [x] Evaluate layered compression and independent parallel block coding separately from the shipping format.
 
 
+## QATQ 0.7.2 - Lower-request archive repair
+
+- [x] Reuse verified stripe members within a restore window and combine nearby missing member reads.
+- [x] Fall back to exact reads after two rejected combined requests per restore.
+- [x] Compare repairs with v0.7.1 on the same f16 and bf16 captures, targeting at least 40% fewer repair requests.
+- [x] Verify byte-exact recovery and atomic failure beyond the parity budget.
+- [x] Measure the byte cost of combining cold footer and root reads.
+
+See the [parity repair measurements](CHECKPOINT_V0_7.md#v072-parity-repair-measurements).
+
 ## Parallel checkpoint blocks
 
 - [x] Add opt-in bounded workers to independent packing and verified restore.

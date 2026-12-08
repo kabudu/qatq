@@ -4,6 +4,10 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+### Changed
+
+- Reuse authenticated archive range bytes and combine nearby reads during parity repair. Fall back to exact reads after two rejected combined requests per restore.
+
 ## 0.7.1 - 2026-12-08
 
 ### Added

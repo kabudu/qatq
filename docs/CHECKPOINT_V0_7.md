@@ -78,7 +78,7 @@ needed for the selection. A tensor range emits whole verified blocks intersectin
 the token interval in snapshot order. The existing archive's snapshot and object
 limits apply. The reader stages output until verification completes.
 
-### Range restores in v0.7.1
+### Range restores
 
 Use the existing commands and Rust API with the same archive, sidecar and root
 digest. For batch restores, the reader plans up to eight selected blocks at a
@@ -91,8 +91,7 @@ bases, capped at 4 MiB of decoded base data.
 Each selected object is still verified independently. When a combined read
 fails or cannot verify a selected object, the reader retries the precise
 object range. If that exact read cannot verify a parity-protected object, the
-existing repair path applies. Bytes included only to bridge a gap are never
-restored or used for verification. Single-block reads use precise requests.
+parity repair path applies. Single-block reads start with precise requests.
 Caller-supplied readers still open immutable objects and provide exact
 positional reads. They can use one HTTP Range GET per request without a
 multipart API.
@@ -118,6 +117,22 @@ Keep the companion independently available if you need protection against loss o
 the archive's payload storage. Index creation returns an error if the budget
 cannot cover any stripe. If repair fails, the selected restore returns an
 error without publishing an output file.
+
+### Lower-request parity repair in v0.7.2
+
+The reader reuses encoded stripe members that are already in the current
+restore window. It independently checks each member against the authenticated
+stripe descriptor, including any member present in bytes fetched to bridge a
+gap. It combines nearby missing members under the same range bounds and
+retries suspect slices exactly. After two combined reads return I/O errors,
+the rest of that operation uses exact reads. A new operation gets its own
+retry budget.
+
+This applies automatically to block and tensor range restores and to
+single-block repair. Existing archives, companion indexes, commands and
+Rust APIs work without changes. The one-object-per-stripe recovery limit
+still applies. The reader publishes a new file only after complete
+verification and leaves any existing destination intact on failure.
 
 ### Use the range reader from Rust
 
@@ -167,6 +182,40 @@ loopback 128-block run per version and dtype showed peak process RSS
 changing from 4.58 to 4.69 MiB for f16 and 4.55 to 4.64 MiB for bf16.
 These are local S3-compatible measurements, with the delayed trials
 modelling network cost. Production object-store latency will vary.
+
+
+### v0.7.2 parity repair measurements
+
+We replayed the same Qwen2.5-0.5B-Instruct f16 and bf16 captures used in
+the v0.7.1 benchmark from SeaweedFS 4.57 over loopback HTTP. Both readers
+used the same original archives and sidecars, including the same damage.
+In the existing 64-block window `64..128`, we flipped one encoded byte in
+each of its four protected delta bases, one per stripe. We ran 12 interleaved
+cold-reader trials per dtype and version with 8 ms of added delay per GET.
+Timing includes opening the archive and publishing the file. Additional
+repair GETs are measured by subtracting the healthy case from the damaged
+case for each version.
+
+| Dtype | Total GETs | Additional repair GETs | Response body bytes | Median restore time |
+| --- | ---: | ---: | ---: | ---: |
+| f16 | 61 to 36 | 40 to 15 | 700,027 to 554,085 | 670 to 398 ms |
+| bf16 | 61 to 36 | 40 to 15 | 582,448 to 462,104 | 659 to 395 ms |
+
+That is 62.5% fewer additional repair GETs and 41.0% fewer total GETs for
+both dtypes. Healthy 64-block restores used 21 GETs and identical transfer
+bytes on both versions. Reading each of the four damaged blocks separately
+took 16 to 10 GETs, with 9 to 3 additional repair GETs. Every successful
+restore matched the original bytes. Two corrupt members in the same stripe
+failed after a 415,524-byte healthy prefix. The restore left no new output
+or staging file and preserved a pre-existing destination.
+
+We also tried speculative index-tail reads in the HTTP adapter. A 24 KiB
+tail reduced a healthy cold single-block read from six to five GETs and
+added 785 bytes on both captures. A 32 KiB tail added 8,977 bytes, and a
+16 KiB tail added 16,376 bytes while still requiring six GETs. The roots
+were 23,783 bytes on both sidecars. Because the root size is known only
+after reading the footer, the default still reads the footer and root
+exactly. These timings model request cost on a local S3-compatible endpoint.
 
 
 ## Reversible layout maps
