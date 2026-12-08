@@ -1385,8 +1385,8 @@ impl qatq::checkpoint::archive::RangeRead for BatchReader {
 fn range_reads_coalesce_and_retry_only_selected_objects() {
     use qatq::checkpoint::archive::RangeArchive;
     let f = Fixture::new();
-    let data: Vec<_> = (1..=12).flat_map(|i| random_bytes(i, 1024)).collect();
-    let spans: Vec<_> = (0..12)
+    let data: Vec<_> = (1..=24).flat_map(|i| random_bytes(i, 1024)).collect();
+    let spans: Vec<_> = (0..24)
         .map(|i| span(&format!("layer.{i}"), 1024, "bytes"))
         .collect();
     let digest = f.pack(&data, &spans, "manifest");
@@ -1433,6 +1433,35 @@ fn range_reads_coalesce_and_retry_only_selected_objects() {
                 .iter()
                 .all(|range| range.start >= 8 && range.end <= reads[1].end)
         );
+    }
+
+    let trace = Default::default();
+    let mut reader = RangeArchive::open(
+        TraceRead {
+            bytes: index.clone(),
+            reads: Default::default(),
+        },
+        index.len() as u64,
+        BatchReader {
+            source: TraceRead {
+                bytes: encoded.clone(),
+                reads: std::rc::Rc::clone(&trace),
+            },
+            fault: BatchFault::Short,
+        },
+        encoded.len() as u64,
+        root.trim(),
+    )
+    .unwrap();
+    for output in ["fallback-first", "fallback-next"] {
+        trace.borrow_mut().clear();
+        reader
+            .restore_range("snapshot", 0..24, &f.0.join(output))
+            .unwrap();
+        assert_eq!(f.get(output), data);
+        let reads = trace.borrow();
+        assert_eq!(reads.len(), 26);
+        assert_eq!(reads.iter().filter(|range| range.len() > 1025).count(), 2);
     }
 
     let mut damaged = encoded;
@@ -1655,6 +1684,93 @@ fn range_repair_recovers_damaged_delta_base_and_fails_closed_beyond_budget() {
         "range digest mismatch",
     );
     assert!(!f.0.join("bad-output").exists());
+}
+
+#[test]
+fn range_repair_reuses_verified_window_bytes_and_batches_missing_siblings() {
+    use qatq::checkpoint::archive::RangeArchive;
+
+    let f = Fixture::new();
+    let data: Vec<_> = (1..=8).flat_map(|i| random_bytes(i, 1024)).collect();
+    let spans: Vec<_> = (0..8)
+        .map(|i| span(&format!("layer.{i}"), 1024, "bytes"))
+        .collect();
+    let digest = f.pack(&data, &spans, "manifest");
+    let index = pass(f.run(&[
+        "archive", "pack", "archive", "id.json", "snapshot", "manifest", &digest, "src",
+    ]));
+    let root = pass(f.run(&[
+        "archive",
+        "index",
+        "archive",
+        index.trim(),
+        "ranges",
+        "--parity-bytes",
+        "2048",
+    ]));
+    let index = f.get("ranges");
+    let mut encoded = f.get("archive");
+    assert_eq!(&encoded[9..9 + 1024], &data[..1024]);
+    encoded[9] ^= 1;
+    let open = |encoded: &[u8], fault| {
+        let trace = Default::default();
+        let reader = RangeArchive::open(
+            TraceRead {
+                bytes: index.clone(),
+                reads: Default::default(),
+            },
+            index.len() as u64,
+            BatchReader {
+                source: TraceRead {
+                    bytes: encoded.to_vec(),
+                    reads: std::rc::Rc::clone(&trace),
+                },
+                fault,
+            },
+            encoded.len() as u64,
+            root.trim(),
+        )
+        .unwrap();
+        (reader, trace)
+    };
+
+    let (mut reader, trace) = open(&encoded, BatchFault::None);
+    reader
+        .restore_range("snapshot", 0..8, &f.0.join("buffered"))
+        .unwrap();
+    assert_eq!(f.get("buffered"), data);
+    assert_eq!(&*trace.borrow(), &[0..8, 8..8 + 8 * 1025, 8..8 + 1025]);
+
+    for (fault, extra_reads) in [
+        (BatchFault::None, 0),
+        (BatchFault::Corrupt, 1),
+        (BatchFault::Short, 7),
+    ] {
+        let (mut reader, trace) = open(&encoded, fault);
+        assert_eq!(reader.read_block("snapshot", 0).unwrap(), data[..1024]);
+        let reads = trace.borrow();
+        assert_eq!(reads.len(), 3 + extra_reads, "{reads:?}");
+        assert_eq!(reads[2], 8 + 1025..8 + 8 * 1025);
+    }
+
+    let mut late_damage = encoded.clone();
+    late_damage[9] ^= 1;
+    late_damage[9 + 7 * 1025] ^= 1;
+    let (mut reader, trace) = open(&late_damage, BatchFault::Short);
+    reader
+        .restore_range("snapshot", 0..8, &f.0.join("exact-buffered"))
+        .unwrap();
+    assert_eq!(f.get("exact-buffered"), data);
+    assert_eq!(trace.borrow().len(), 10); // header, rejected batch and eight exact reads
+
+    encoded[9 + 1025] ^= 1;
+    let (mut reader, _) = open(&encoded, BatchFault::None);
+    assert!(
+        reader
+            .restore_range("snapshot", 0..8, &f.0.join("incomplete"))
+            .is_err()
+    );
+    assert!(!f.0.join("incomplete").exists());
 }
 
 #[test]

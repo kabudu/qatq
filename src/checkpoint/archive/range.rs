@@ -26,6 +26,7 @@ const READ_WINDOW: usize = 8;
 const MAX_READ: u64 = 4 * 1024 * 1024;
 const MAX_GAP: u64 = 4 * 1024;
 const MAX_OVERFETCH: u64 = 16 * 1024;
+const MAX_REJECTED_READS: u8 = 2;
 
 /// Fills a requested byte range from an immutable object. A short read must be
 /// reported as an error. Implementations can read remote ranges or local files.
@@ -62,6 +63,18 @@ impl Blob {
                 .offset
                 .checked_add(self.len as u64)
                 .is_some_and(|n| n <= end)
+    }
+
+    fn range(&self) -> Range<u64> {
+        self.offset..self.offset + self.len as u64
+    }
+
+    fn buffered<'a>(&self, reads: &'a [ReadBuffer]) -> Option<&'a [u8]> {
+        reads
+            .iter()
+            .rev()
+            .filter_map(|read| read.get(self.offset, self.len))
+            .find(|bytes| digest(bytes) == self.sha)
     }
 
     fn checked(&self, source: &mut impl RangeRead) -> Result<Vec<u8>, String> {
@@ -223,7 +236,11 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
     pub fn read_block(&mut self, snapshot: &str, block: usize) -> Result<Vec<u8>, ArchiveError> {
         let id = self.snapshot(snapshot, block..block.saturating_add(1))?;
         let page = self.page(id, block / PAGE_BLOCKS)?;
-        Ok(self.read_entry(&page[block % PAGE_BLOCKS], &[])?)
+        Ok(self.read_entry(
+            &page[block % PAGE_BLOCKS],
+            &mut Vec::new(),
+            &mut Coalescing::default(),
+        )?)
     }
 
     /// Restore a nonempty half-open range of block indices to a new file.
@@ -240,11 +257,12 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         let id = self.snapshot(snapshot, blocks.clone())?;
         write_staged(output, false, |file| {
             let mut output = BufWriter::with_capacity(128 * 1024, file);
+            let mut coalescing = Coalescing::default();
             for p in blocks.start / PAGE_BLOCKS..=(blocks.end - 1) / PAGE_BLOCKS {
                 let page = self.page(id, p)?;
                 let start = blocks.start.saturating_sub(p * PAGE_BLOCKS);
                 let stop = (blocks.end - p * PAGE_BLOCKS).min(page.len());
-                self.write_entries(page[start..stop].iter(), &mut output)?;
+                self.write_entries(page[start..stop].iter(), &mut output, &mut coalescing)?;
             }
             output.flush().map_err(io_error)
         })?;
@@ -282,6 +300,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         }
         write_staged(output, false, |file| {
             let mut output = BufWriter::with_capacity(128 * 1024, file);
+            let mut coalescing = Coalescing::default();
             let mut written = false;
             for page in pages {
                 let entries = self.page(id, page)?;
@@ -292,6 +311,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
                             && entry.span.first_token + entry.span.token_count > tokens.start
                     }),
                     &mut output,
+                    &mut coalescing,
                 )?;
             }
             if !written {
@@ -365,6 +385,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         &mut self,
         mut entries: impl Iterator<Item = &'a Entry>,
         output: &mut impl Write,
+        coalescing: &mut Coalescing,
     ) -> Result<bool, String> {
         let mut wrote = false;
         let mut window = Vec::with_capacity(READ_WINDOW);
@@ -373,18 +394,18 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
             if window.is_empty() {
                 return Ok(wrote);
             }
-            let reads = self.prefetch(&window);
+            let mut reads = self.prefetch(&window, coalescing);
             for entry in window.drain(..) {
                 output
-                    .write_all(&self.read_entry(entry, &reads)?)
+                    .write_all(&self.read_entry(entry, &mut reads, coalescing)?)
                     .map_err(io_error)?;
             }
             wrote = true;
         }
     }
 
-    fn prefetch(&mut self, entries: &[&Entry]) -> Vec<ReadBuffer> {
-        if entries.len() < 2 {
+    fn prefetch(&mut self, entries: &[&Entry], coalescing: &mut Coalescing) -> Vec<ReadBuffer> {
+        if entries.len() < 2 || !coalescing.enabled() {
             return Vec::new();
         }
         let ranges = entries.iter().flat_map(|entry| {
@@ -392,44 +413,12 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
                 .base
                 .as_ref()
                 .filter(|base| self.base_position(base).is_none());
-            std::iter::once(&entry.object).chain(base)
+            std::iter::once(&entry.object)
+                .chain(base)
+                .map(Payload::range)
         });
-        let mut requests: Vec<_> = ranges.map(Payload::range).collect();
-        requests.sort_unstable_by_key(|range| (range.start, range.end));
-
-        let mut reads = Vec::new();
-        let mut cursor = requests.into_iter().peekable();
-        while let Some(mut merged) = cursor.next() {
-            let mut count = 1;
-            let mut overfetch = 0;
-            while let Some(next) = cursor.peek() {
-                let end = merged.end.max(next.end);
-                let gap = next.start.saturating_sub(merged.end);
-                let len = end - merged.start;
-                if len > MAX_READ || gap > MAX_GAP || overfetch + gap > MAX_OVERFETCH.min(len / 9) {
-                    break;
-                }
-                overfetch += gap;
-                merged.end = end;
-                cursor.next();
-                count += 1;
-            }
-            // An isolated read stays on the exact-read path. A failed
-            // speculative read also leaves each selected object on that path.
-            if count > 1
-                && let Ok(bytes) = fetch(
-                    &mut self.archive,
-                    merged.start,
-                    (merged.end - merged.start) as usize,
-                )
-            {
-                reads.push(ReadBuffer {
-                    offset: merged.start,
-                    bytes,
-                });
-            }
-        }
-        reads
+        let requests = ranges.collect();
+        coalescing.read(&mut self.archive, requests)
     }
 
     fn base_position(&self, base: &Payload) -> Option<usize> {
@@ -440,10 +429,15 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         })
     }
 
-    fn read_entry(&mut self, entry: &Entry, reads: &[ReadBuffer]) -> Result<Vec<u8>, String> {
+    fn read_entry(
+        &mut self,
+        entry: &Entry,
+        reads: &mut Vec<ReadBuffer>,
+        coalescing: &mut Coalescing,
+    ) -> Result<Vec<u8>, String> {
         let object = &entry.object;
         let Some(base) = &entry.base else {
-            return self.decode_payload(object, reads, |encoded| {
+            return self.decode_payload(object, reads, coalescing, |encoded| {
                 decode_object_sized(encoded, object.dtype, object.len, &object.digest)
             });
         };
@@ -452,7 +446,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
                 .remove(position)
                 .expect("matched cache entry")
         } else {
-            let raw = self.decode_payload(base, reads, |encoded| {
+            let raw = self.decode_payload(base, reads, coalescing, |encoded| {
                 decode_object_sized(encoded, base.dtype, base.len, &base.digest)
             })?;
             (base.clone(), Arc::new(raw))
@@ -460,7 +454,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         let raw = Arc::clone(&cached.1);
         self.base_cache.push_front(cached);
         self.base_cache.truncate(CACHE_ENTRIES);
-        self.decode_payload(object, reads, |encoded| {
+        self.decode_payload(object, reads, coalescing, |encoded| {
             decode_delta_sized(encoded, &raw, object.dtype, object.len, &object.digest)
         })
     }
@@ -468,10 +462,14 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
     fn decode_payload(
         &mut self,
         payload: &Payload,
-        reads: &[ReadBuffer],
+        reads: &mut Vec<ReadBuffer>,
+        coalescing: &mut Coalescing,
         decode: impl Fn(&[u8]) -> Result<Vec<u8>, String>,
     ) -> Result<Vec<u8>, String> {
-        if let Some(bytes) = reads.iter().find_map(|read| read.get(payload))
+        if let Some(bytes) = reads
+            .iter()
+            .rev()
+            .find_map(|read| read.get(payload.offset, payload.encoded_len))
             && payload
                 .protection
                 .as_ref()
@@ -480,12 +478,25 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         {
             return Ok(raw);
         }
-        // Retry an exact read for a selected object if a larger read returned
-        // bad bytes. The exact path retains the original parity repair policy.
-        decode(&self.read_payload(payload)?)
+        // Retry a selected object precisely before resorting to parity.
+        let encoded = self.read_payload(payload, reads, coalescing)?;
+        let raw = decode(&encoded)?;
+        // Only protected objects can contribute to another repair in this window.
+        if payload.protection.is_some() {
+            reads.push(ReadBuffer {
+                offset: payload.offset,
+                bytes: encoded,
+            });
+        }
+        Ok(raw)
     }
 
-    fn read_payload(&mut self, p: &Payload) -> Result<Vec<u8>, String> {
+    fn read_payload(
+        &mut self,
+        p: &Payload,
+        reads: &[ReadBuffer],
+        coalescing: &mut Coalescing,
+    ) -> Result<Vec<u8>, String> {
         let result = fetch(&mut self.archive, p.offset, p.encoded_len);
         let Some(protection) = &p.protection else {
             return result;
@@ -515,10 +526,28 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         }
         let target = target.ok_or("repair stripe does not contain target object")?;
         let mut repaired = stripe.parity.checked(&mut self.index)?;
+        // A range buffer can include unrelated or corrupt bytes. Verify each
+        // surviving member against the stripe descriptor before applying parity.
+        let mut missing = Vec::new();
         for (i, blob) in stripe.members.iter().enumerate() {
-            if i != target {
-                let bytes = blob.checked(&mut self.archive)?;
-                xor(&mut repaired, &bytes);
+            if i == target {
+                continue;
+            }
+            if let Some(bytes) = blob.buffered(reads) {
+                xor(&mut repaired, bytes);
+            } else {
+                missing.push(blob);
+            }
+        }
+        let siblings = coalescing.read(
+            &mut self.archive,
+            missing.iter().map(|blob| blob.range()).collect(),
+        );
+        for blob in missing {
+            if let Some(bytes) = blob.buffered(&siblings) {
+                xor(&mut repaired, bytes);
+            } else {
+                xor(&mut repaired, &blob.checked(&mut self.archive)?);
             }
         }
         repaired.truncate(p.encoded_len);
@@ -529,16 +558,71 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
     }
 }
 
+#[derive(Default)]
+struct Coalescing {
+    rejected: u8,
+}
+
+impl Coalescing {
+    fn enabled(&self) -> bool {
+        self.rejected < MAX_REJECTED_READS
+    }
+
+    fn read(
+        &mut self,
+        source: &mut impl RangeRead,
+        mut requests: Vec<Range<u64>>,
+    ) -> Vec<ReadBuffer> {
+        if !self.enabled() || requests.len() < 2 {
+            return Vec::new();
+        }
+        requests.sort_unstable_by_key(|range| (range.start, range.end));
+        let mut reads = Vec::new();
+        let mut cursor = requests.into_iter().peekable();
+        while let Some(mut merged) = cursor.next() {
+            let mut count = 1;
+            let mut overfetch = 0;
+            while let Some(next) = cursor.peek() {
+                let end = merged.end.max(next.end);
+                let gap = next.start.saturating_sub(merged.end);
+                let len = end - merged.start;
+                if len > MAX_READ || gap > MAX_GAP || overfetch + gap > MAX_OVERFETCH.min(len / 9) {
+                    break;
+                }
+                overfetch += gap;
+                merged.end = end;
+                cursor.next();
+                count += 1;
+            }
+            // Isolated ranges and rejected speculative reads use exact reads.
+            if count > 1 {
+                match fetch(source, merged.start, (merged.end - merged.start) as usize) {
+                    Ok(bytes) => reads.push(ReadBuffer {
+                        offset: merged.start,
+                        bytes,
+                    }),
+                    Err(_) => {
+                        self.rejected += 1;
+                        if !self.enabled() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        reads
+    }
+}
+
 struct ReadBuffer {
     offset: u64,
     bytes: Vec<u8>,
 }
 
 impl ReadBuffer {
-    fn get(&self, payload: &Payload) -> Option<&[u8]> {
-        let start = usize::try_from(payload.offset.checked_sub(self.offset)?).ok()?;
-        self.bytes
-            .get(start..start.checked_add(payload.encoded_len)?)
+    fn get(&self, offset: u64, len: usize) -> Option<&[u8]> {
+        let start = usize::try_from(offset.checked_sub(self.offset)?).ok()?;
+        self.bytes.get(start..start.checked_add(len)?)
     }
 }
 
