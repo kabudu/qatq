@@ -13,6 +13,8 @@ All notable changes to QATQ are recorded here.
 
 - Reuse verified checkpoint objects and stripe members across restore windows with bounded memory.
 
+- Update Serde to 1.0.230 to replace the yanked Serde, serde_core and serde_derive 1.0.229 packages.
+
 ## 0.7.2 - 2026-12-08
 
 ### Changed
