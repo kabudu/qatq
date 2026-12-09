@@ -189,6 +189,17 @@ See the [running implementation and validation checklist](CHECKPOINT_V0_7.md).
 
 See the [parity repair measurements](CHECKPOINT_V0_7.md#v072-parity-repair-measurements).
 
+## QATQ 0.7.3 - Checkpoint recovery analysis
+
+- [x] Reuse verified objects and stripe members across restore windows with bounded memory.
+- [x] Report contiguous-gap tolerance for snapshots, block ranges and tensor ranges using authenticated metadata.
+- [x] Add an opt-in spread parity layout that keeps the selected coverage within the configured parity budget.
+- [x] Compare with v0.7.2 on the same f16 and bf16 captures using the same parity budget.
+- [x] Cross-check reports against injected losses and verify byte-exact recovery and atomic failure.
+- [x] Document CLI and Rust usage, the fault model, and benchmark trade-offs.
+
+See the [recovery guide](CHECKPOINT_V0_7.md#recovery-reports-and-spread-parity).
+
 ## Parallel checkpoint blocks
 
 - [x] Add opt-in bounded workers to independent packing and verified restore.

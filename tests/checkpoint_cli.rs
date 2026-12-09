@@ -1382,6 +1382,284 @@ impl qatq::checkpoint::archive::RangeRead for BatchReader {
 }
 
 #[test]
+fn range_reuses_verified_objects_across_windows_and_pages() {
+    use qatq::checkpoint::archive::RangeArchive;
+
+    let f = Fixture::new();
+    let shared = random_bytes(201, 1024);
+    let spans: Vec<_> = (0..70)
+        .map(|i| span(&format!("layer.{i}"), 1024, "bytes"))
+        .collect();
+    let data: Vec<_> = (0..70)
+        .flat_map(|i| match i {
+            0 | 9 | 17 | 32 | 47 | 64 => shared.clone(),
+            _ => random_bytes(i + 1, 1024),
+        })
+        .collect();
+    let digest = f.pack(&data, &spans, "manifest");
+    let archive_sha = pass(f.run(&[
+        "archive", "pack", "archive", "id.json", "snapshot", "manifest", &digest, "src",
+    ]));
+    let root = pass(f.run(&["archive", "index", "archive", archive_sha.trim(), "ranges"]));
+    let index = f.get("ranges");
+    let archive = f.get("archive");
+    let trace = Default::default();
+    let mut reader = RangeArchive::open(
+        TraceRead {
+            bytes: index.clone(),
+            reads: Default::default(),
+        },
+        index.len() as u64,
+        TraceRead {
+            bytes: archive.clone(),
+            reads: std::rc::Rc::clone(&trace),
+        },
+        archive.len() as u64,
+        root.trim(),
+    )
+    .unwrap();
+    assert_eq!(&archive[9..1033], &shared); // first encoded object starts at byte 8
+    reader
+        .restore_range("snapshot", 0..70, &f.0.join("repeated"))
+        .unwrap();
+    assert_eq!(f.get("repeated"), data);
+    assert_eq!(
+        trace
+            .borrow()
+            .iter()
+            .filter(|range| range.contains(&8))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn range_repair_reuses_members_from_an_earlier_window() {
+    use qatq::checkpoint::archive::RangeArchive;
+
+    let f = Fixture::new();
+    let objects: Vec<_> = (1..=16).map(|i| random_bytes(i, 1024)).collect();
+    let spans: Vec<_> = (0..16)
+        .map(|i| span(&format!("layer.{i}"), 1024, "bytes"))
+        .collect();
+    let first = f.pack(&objects.concat(), &spans, "first");
+    let order = [0, 1, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12, 13, 14, 15];
+    let shuffled: Vec<_> = order.into_iter().flat_map(|i| objects[i].clone()).collect();
+    let second = f.pack(&shuffled, &spans, "second");
+    let sha = pass(f.run(&[
+        "archive",
+        "pack",
+        "archive",
+        "id.json",
+        "a",
+        "first",
+        &first,
+        "src",
+        "b",
+        "second",
+        &second,
+        "src",
+        "--independent",
+    ]));
+    let root = pass(f.run(&[
+        "archive",
+        "index",
+        "archive",
+        sha.trim(),
+        "ranges",
+        "--parity-bytes",
+        "2050",
+    ]));
+    let index = f.get("ranges");
+    let mut encoded = f.get("archive");
+    let bad = 8 + 7 * 1025;
+    assert_eq!(&encoded[bad + 1..bad + 1025], &objects[7]);
+    encoded[bad + 1] ^= 1;
+    let trace = Default::default();
+    let mut reader = RangeArchive::open(
+        TraceRead {
+            bytes: index.clone(),
+            reads: Default::default(),
+        },
+        index.len() as u64,
+        BatchReader {
+            source: TraceRead {
+                bytes: encoded.clone(),
+                reads: std::rc::Rc::clone(&trace),
+            },
+            fault: BatchFault::Short,
+        },
+        encoded.len() as u64,
+        root.trim(),
+    )
+    .unwrap();
+    reader
+        .restore_range("b", 0..16, &f.0.join("recovered"))
+        .unwrap();
+    assert_eq!(f.get("recovered"), shuffled);
+    assert_eq!(
+        trace
+            .borrow()
+            .iter()
+            .filter(|r| r.len() == 1025 && r.start < bad)
+            .count(),
+        7,
+        "earlier verified stripe siblings each need only one exact request"
+    );
+}
+
+#[test]
+fn archive_reports_and_repairs_bursts_with_opt_in_spread_parity() {
+    use qatq::checkpoint::archive::RangeArchive;
+
+    let f = Fixture::new();
+    let data: Vec<_> = (1..=32).flat_map(|i| random_bytes(i, 1024)).collect();
+    let spans: Vec<_> = (0..32)
+        .map(|i| {
+            let mut rule = span("kv", 1024, "bytes");
+            rule["first_token"] = json!(i);
+            rule
+        })
+        .collect();
+    let digest = f.pack(&data, &spans, "manifest");
+    let sha = pass(f.run(&[
+        "archive", "pack", "archive", "id.json", "snapshot", "manifest", &digest, "src",
+    ]));
+    let local = pass(f.run(&[
+        "archive",
+        "index",
+        "archive",
+        sha.trim(),
+        "local",
+        "--parity-bytes",
+        "4100",
+    ]));
+    let spread = pass(f.run(&[
+        "archive",
+        "index",
+        "archive",
+        sha.trim(),
+        "spread",
+        "--parity-layout",
+        "spread",
+        "--parity-bytes",
+        "4100",
+    ]));
+    let unprotected = pass(f.run(&["archive", "index", "archive", sha.trim(), "plain"]));
+    let report = |name, root, selection: &[&str]| {
+        let mut args = vec![
+            "archive",
+            "recovery-report",
+            "archive",
+            name,
+            root,
+            "snapshot",
+            "4",
+        ];
+        args.extend_from_slice(selection);
+        serde_json::from_str::<Value>(&pass(f.run(&args))).unwrap()
+    };
+    let mut encoded = f.get("archive");
+    for sidecar in ["local", "spread"] {
+        let bytes = f.get(sidecar);
+        let len = u64::from_le_bytes(bytes[bytes.len() - 8..].try_into().unwrap()) as usize;
+        let root: Value =
+            serde_json::from_slice(&bytes[bytes.len() - 8 - len..bytes.len() - 8]).unwrap();
+        let parity: u64 = root["repair"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                let start = r["offset"].as_u64().unwrap() as usize;
+                let end = start + r["len"].as_u64().unwrap() as usize;
+                let stripe: Value = serde_json::from_slice(&bytes[start..end]).unwrap();
+                stripe["parity"]["len"].as_u64().unwrap()
+            })
+            .sum();
+        assert_eq!(parity, 4100);
+    }
+    assert_eq!(
+        report("local", local.trim(), &[])["guaranteed_gap_bytes"],
+        1
+    );
+    let spread_report = report("spread", spread.trim(), &["kv", "0", "32"]);
+    assert_eq!(spread_report["protected_dependencies"], 32);
+    assert_eq!(spread_report["unrecoverable_starts"], 0);
+    assert_eq!(spread_report["guaranteed_gap_bytes"], 3076);
+    assert_eq!(
+        report("plain", unprotected.trim(), &["0", "1"])["guaranteed_gap_bytes"],
+        0
+    );
+    let index = f.get("spread");
+    let trace = Default::default();
+    let mut reader = RangeArchive::open(
+        TraceRead {
+            bytes: index.clone(),
+            reads: Default::default(),
+        },
+        index.len() as u64,
+        TraceRead {
+            bytes: encoded.clone(),
+            reads: std::rc::Rc::clone(&trace),
+        },
+        encoded.len() as u64,
+        spread.trim(),
+    )
+    .unwrap();
+    assert_eq!(
+        reader
+            .recovery_report("snapshot", None, 4)
+            .unwrap()
+            .unrecoverable_starts,
+        0
+    );
+    assert_eq!(trace.borrow().len(), 1); // report reads no archive payload
+    assert_eq!(trace.borrow()[0], 0..8);
+    assert!(reader.recovery_report("snapshot", None, 0).is_err());
+
+    encoded[8 + 1024..8 + 1028]
+        .iter_mut()
+        .for_each(|byte| *byte ^= 1);
+    f.put("damaged", &encoded);
+    let restore = |name, root, output| {
+        f.run(&[
+            "archive", "range", "damaged", name, root, "snapshot", "0", "32", output,
+        ])
+    };
+    fail(
+        restore("local", local.trim(), "failed"),
+        "range digest mismatch",
+    );
+    assert!(!f.0.join("failed").exists());
+    pass(restore("spread", spread.trim(), "recovered"));
+    assert_eq!(f.get("recovered"), data);
+
+    let gap = &spread_report["shortest_failure"]["gap"];
+    let mut encoded = f.get("archive");
+    let start = gap["start"].as_u64().unwrap() as usize;
+    let end = gap["end"].as_u64().unwrap() as usize;
+    encoded[start..end].iter_mut().for_each(|byte| *byte ^= 1);
+    f.put("damaged", encoded);
+    f.put("existing", b"verified");
+    fail(
+        restore("spread", spread.trim(), "failed"),
+        "range digest mismatch",
+    );
+    fail(
+        restore("spread", spread.trim(), "existing"),
+        "range digest mismatch",
+    );
+    assert!(!f.0.join("failed").exists());
+    assert_eq!(f.get("existing"), b"verified");
+    assert!(!fs::read_dir(&f.0).unwrap().any(|file| {
+        file.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".tmp.")
+    }));
+}
+
+#[test]
 fn range_reads_coalesce_and_retry_only_selected_objects() {
     use qatq::checkpoint::archive::RangeArchive;
     let f = Fixture::new();
