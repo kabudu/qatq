@@ -268,9 +268,9 @@ destinations when a restore fails.
 Both versions used the same Qwen2.5-0.5B-Instruct f16 and bf16 captures from
 the previous benchmark. HTTP tests used SeaweedFS 4.57 on loopback. The
 64-block and tensor cases used 12 interleaved cold-reader trials per
-configuration with 8 ms added per GET. The whole snapshot used eight
-trials without added delay. Every successful restore matched the original
-bytes.
+configuration with 8 ms added per GET. The whole-snapshot confirmation
+used 24 interleaved cold-reader trials without added delay. Every
+successful restore matched the original bytes.
 
 | Workload | Total GETs, v0.7.2 to v0.7.3 locality | f16 response bytes | bf16 response bytes |
 | --- | ---: | ---: | ---: |
@@ -280,8 +280,9 @@ bytes.
 
 The tensor case saved 12.5% of GETs, below the 20% target. The full snapshot
 saved 22.1%. The 64-block median was 235 to 200 ms on f16 and 241 to 210 ms
-on bf16. Whole-snapshot p95 from eight local runs varied by dtype, rising
-from 144 to 165 ms on f16 and falling from 149 to 121 ms on bf16.
+on bf16. Whole-snapshot p95 was 275 to 227 ms on f16 and 142 to 130 ms
+on bf16. Peak process RSS for that workload rose from 15.3 to 18.1 MiB
+on f16 and from 15.2 to 17.7 MiB on bf16.
 
 At the same 1 MiB parity payload cap, the locality index reproduced the
 v0.7.2 companion byte-for-byte. Both layouts covered all 65 dependencies
