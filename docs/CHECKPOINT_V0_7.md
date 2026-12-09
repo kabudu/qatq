@@ -353,6 +353,75 @@ block with an even byte length. Use `f16` or `TensorDType::F16` for binary16.
 The existing checkpoint encoder continues to use its established default. Run `cargo run --release --example checkpoint_native_bench -- layout.json checkpoint.state`
 to compare both encoders and decoders on an identical set of blocks.
 
+### Experimental adaptive native sub-blocks
+
+```sh
+root=$(qatq checkpoint native encode bf16 tensor.bf16le tensor.qatqns --sub-blocks)
+qatq checkpoint native decode tensor.qatqns tensor.restored.bf16le
+cmp tensor.bf16le tensor.restored.bf16le
+qatq checkpoint native range tensor.qatqns "$root" 32 64 slice.bf16le
+```
+
+The range `32 64` returns 32 values (64 bytes). Offsets count 16-bit
+values from zero, and the end offset is exclusive. Store the printed
+directory SHA-256 in trusted metadata. The range reader authenticates
+that directory and the decoded contents of every intersecting sub-block
+before returning the selected values. Full decode checks the embedded
+directory digest and every sub-block. If decoding or verification fails,
+the CLI leaves an existing destination intact and publishes no partial
+file.
+
+The input is a nonempty, little-endian f16 or bf16 span of at most 1 MiB.
+Each 4, 8 or 16 KiB sub-block can use the native Zstd byte planes, a
+lossless bit-packed local exponent interval with literal exceptions, or
+raw bytes. The encoder chooses by encoded size, and all bit patterns,
+including NaNs and signed zeros, round-trip exactly. Sub-block size
+depends on the raw artifact length.
+
+Rust callers can use `qatq::checkpoint::native::encode_subblocks(raw, dtype)`
+to get the artifact and directory SHA-256. Call
+`SubblockReader::open(source, encoded_len, &root)?.read_values(32..64)`
+with an immutable source implementing `qatq::checkpoint::archive::RangeRead`
+and the exact encoded length in bytes. Reuse an opened reader to avoid
+fetching the directory again for each selection.
+
+This is a standalone native format. Native decode accepts both formats
+in v0.7.4, and v0.7.3 reads only the original format. Native encoding
+without `--sub-blocks` still produces the original format. Checkpoint
+pack, restore and archive formats retain their existing paths.
+
+#### Comparison with v0.7.3
+
+The Apple M4 benchmark compared the v0.7.3 native codec with the opt-in
+sub-block codec. It used the same 768 typed blocks per dtype from
+Qwen2.5-0.5B-Instruct, then grouped those exact bytes into 48 per-tensor
+artifacts. The held-out run used 60 per-tensor artifacts per dtype captured
+with the llama.cpp CPU exporter from a pinned Q4_K_M conversion of
+SmolLM2-135M-Instruct. [Held-out model and revision](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/tree/09816acd5d99df7be770d85ea30822623dab342c)
+
+The test read 32 values near the midpoint of each artifact, using full
+decode then slicing as the v0.7.3 baseline. Narrow-read bytes include
+the directory and the fetched encoded sub-blocks. Timings cover 24
+interleaved warmed trials per case with in-memory sources. Every artifact
+and selected range was checked against the original bytes.
+
+| Workload | Dtype | Complete artifact bytes, v0.7.3 to sub-blocks | Narrow-read bytes saved | Narrow-read p95, ms | Full-decode median, ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Qwen blocks | f16 | 5,136,473 to 5,467,945 | 45.7% | 6.11 to 3.75 | 6.08 to 6.84 |
+| Qwen blocks | bf16 | 4,178,077 to 4,425,899 | 45.7% | 6.20 to 4.15 | 6.37 to 7.78 |
+| Qwen tensors | f16 | 5,001,199 to 4,965,187 | 87.5% | 4.36 to 0.74 | 4.41 to 5.58 |
+| Qwen tensors | bf16 | 3,886,453 to 4,057,003 | 86.7% | 4.69 to 0.74 | 4.79 to 5.86 |
+| SmolLM2 tensors | f16 | 1,152,129 to 1,167,432 | 62.5% | 0.99 to 0.46 | 1.00 to 1.23 |
+| SmolLM2 tensors | bf16 | 935,597 to 947,095 | 62.3% | 1.25 to 0.52 | 1.27 to 1.44 |
+
+Median encoding took 21% to 81% longer. Complete artifacts ranged
+from 0.7% smaller to 6.5% larger, and full decodes took 12% to 26%
+longer. Those results miss the promotion target of a 3% improvement in
+complete size or 15% faster full decodes without a material regression
+in the other measure. Sub-blocks remain opt-in. A cold reader makes two
+metadata reads and one read per intersecting sub-block, so object-store
+latency depends on request costs and reuse.
+
 ## Parallel packing and restore
 
 For a local checkpoint store, add `--jobs` after the output path to process

@@ -1265,6 +1265,108 @@ fn native_codec_preserves_every_bit_pattern_and_rejects_invalid_payloads() {
     );
 }
 
+#[test]
+fn native_subblocks_verify_partial_reads_and_publish_atomically() {
+    use qatq::checkpoint::native::SubblockReader;
+
+    let f = Fixture::new();
+    let all: Vec<_> = (0..=u16::MAX).flat_map(u16::to_le_bytes).collect();
+    for kind in ["f16", "bf16"] {
+        f.put("subblock-input", &all);
+        let packed = format!("{kind}.subblocks");
+        let decoded = format!("{kind}.raw");
+        let root = pass(f.run(&[
+            "native",
+            "encode",
+            kind,
+            "subblock-input",
+            &packed,
+            "--sub-blocks",
+        ]));
+        pass(f.run(&["native", "decode", &packed, &decoded]));
+        assert_eq!(f.get(decoded), all);
+        let encoded = f.get(&packed);
+        let trace = Default::default();
+        let mut reader = SubblockReader::open(
+            TraceRead {
+                bytes: encoded.clone(),
+                reads: std::rc::Rc::clone(&trace),
+            },
+            encoded.len() as u64,
+            root.trim(),
+        )
+        .unwrap();
+        assert_eq!(reader.read_values(8190..8194).unwrap(), all[16380..16388]);
+        assert_eq!(trace.borrow().len(), 4); // header, directory, two payloads
+        assert!(reader.read_values(65535..65537).is_err());
+
+        let mut bad_directory = encoded.clone();
+        bad_directory[47] ^= 1;
+        f.put("bad-directory", bad_directory);
+        fail(
+            f.run(&[
+                "native",
+                "range",
+                "bad-directory",
+                root.trim(),
+                "0",
+                "3",
+                "absent",
+            ]),
+            "directory digest mismatch",
+        );
+        fail(
+            f.run(&[
+                "native",
+                "range",
+                &packed,
+                &"ab".repeat(32),
+                "0",
+                "3",
+                "absent",
+            ]),
+            "directory digest mismatch",
+        );
+        let mut bad_tail = encoded.clone();
+        *bad_tail.last_mut().unwrap() ^= 1;
+        f.put("bad-tail", bad_tail);
+        f.put("existing", b"previous output");
+        for destination in ["absent", "existing"] {
+            let failure = f.run(&["native", "decode", "bad-tail", destination]);
+            assert!(!failure.status.success());
+            let failure = f.run(&[
+                "native",
+                "range",
+                "bad-tail",
+                root.trim(),
+                "0",
+                "65536",
+                destination,
+            ]);
+            assert!(!failure.status.success());
+        }
+        let selected = format!("{kind}.slice");
+        pass(f.run(&[
+            "native",
+            "range",
+            "bad-tail",
+            root.trim(),
+            "17",
+            "65",
+            &selected,
+        ]));
+        assert_eq!(f.get(selected), all[34..130]);
+        assert!(!f.0.join("absent").exists());
+        assert_eq!(f.get("existing"), b"previous output");
+        assert!(!fs::read_dir(&f.0).unwrap().any(|file| {
+            file.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".tmp.")
+        }));
+    }
+}
+
 struct TraceRead {
     bytes: Vec<u8>,
     reads: std::rc::Rc<std::cell::RefCell<Vec<std::ops::Range<usize>>>>,
