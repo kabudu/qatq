@@ -4,6 +4,8 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+## 0.7.3 - 2026-12-09
+
 ### Added
 
 - Report which single contiguous payload gaps a selected checkpoint restore can survive, with an example of the smallest gap that prevents recovery.
@@ -12,7 +14,6 @@ All notable changes to QATQ are recorded here.
 ### Changed
 
 - Reuse verified checkpoint objects and stripe members across restore windows with bounded memory.
-
 - Update Serde to 1.0.230 to replace the yanked Serde, serde_core and serde_derive 1.0.229 packages.
 
 ## 0.7.2 - 2026-12-08
