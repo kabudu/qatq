@@ -4,6 +4,15 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+### Added
+
+- Report which single contiguous payload gaps a selected checkpoint restore can survive, with an example of the smallest gap that prevents recovery.
+- Add an opt-in `--parity-layout spread` companion index builder that separates nearby objects across parity stripes.
+
+### Changed
+
+- Reuse verified checkpoint objects and stripe members across restore windows with bounded memory.
+
 ## 0.7.2 - 2026-12-08
 
 ### Changed

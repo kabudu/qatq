@@ -11,6 +11,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+mod recovery;
+pub use recovery::{RecoveryFailure, RecoveryReport};
+
 use super::{Archive, ArchiveError, MAGIC as ARCHIVE_MAGIC, Object, io_error, valid_name};
 use crate::checkpoint::{
     Dtype, MAX_BLOCK, MAX_BLOCKS, MAX_FORMAT, Span, decode_delta_sized, decode_object_sized,
@@ -27,6 +30,8 @@ const MAX_READ: u64 = 4 * 1024 * 1024;
 const MAX_GAP: u64 = 4 * 1024;
 const MAX_OVERFETCH: u64 = 16 * 1024;
 const MAX_REJECTED_READS: u8 = 2;
+const REUSE_ENTRIES: usize = 32;
+const REUSE_BYTES: usize = 4 * 1024 * 1024;
 
 /// Fills a requested byte range from an immutable object. A short read must be
 /// reported as an error. Implementations can read remote ranges or local files.
@@ -69,10 +74,8 @@ impl Blob {
         self.offset..self.offset + self.len as u64
     }
 
-    fn buffered<'a>(&self, reads: &'a [ReadBuffer]) -> Option<&'a [u8]> {
+    fn buffered<'a>(&self, reads: impl Iterator<Item = &'a ReadBuffer>) -> Option<&'a [u8]> {
         reads
-            .iter()
-            .rev()
             .filter_map(|read| read.get(self.offset, self.len))
             .find(|bytes| digest(bytes) == self.sha)
     }
@@ -112,14 +115,14 @@ struct Root {
     repair: Vec<Blob>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Protection {
     stripe: usize,
     sha: String,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Payload {
     offset: u64,
@@ -164,6 +167,14 @@ struct Entry {
     span: Span,
     object: Payload,
     base: Option<Payload>,
+}
+
+impl Entry {
+    fn intersects(&self, tensor: &str, tokens: &Range<u64>) -> bool {
+        self.span.name == tensor
+            && self.span.first_token < tokens.end
+            && self.span.first_token + self.span.token_count > tokens.start
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -239,7 +250,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         Ok(self.read_entry(
             &page[block % PAGE_BLOCKS],
             &mut Vec::new(),
-            &mut Coalescing::default(),
+            &mut RestoreReads::default(),
         )?)
     }
 
@@ -257,12 +268,12 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         let id = self.snapshot(snapshot, blocks.clone())?;
         write_staged(output, false, |file| {
             let mut output = BufWriter::with_capacity(128 * 1024, file);
-            let mut coalescing = Coalescing::default();
+            let mut read_state = RestoreReads::default();
             for p in blocks.start / PAGE_BLOCKS..=(blocks.end - 1) / PAGE_BLOCKS {
                 let page = self.page(id, p)?;
                 let start = blocks.start.saturating_sub(p * PAGE_BLOCKS);
                 let stop = (blocks.end - p * PAGE_BLOCKS).min(page.len());
-                self.write_entries(page[start..stop].iter(), &mut output, &mut coalescing)?;
+                self.write_entries(page[start..stop].iter(), &mut output, &mut read_state)?;
             }
             output.flush().map_err(io_error)
         })?;
@@ -282,36 +293,19 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         output: &Path,
     ) -> Result<(), ArchiveError> {
         let id = self.snapshot(snapshot, 0..1)?;
-        let tensor_pages = self.root.snapshots[id]
-            .tensors
-            .get(tensor)
-            .ok_or_else(|| "unknown archive tensor".to_owned())?;
-        if tokens.start >= tokens.end {
-            return Err("empty token range".to_owned().into());
-        }
-        let pages: Vec<_> = tensor_pages
-            .iter()
-            .skip_while(|page| page.end <= tokens.start)
-            .take_while(|page| page.first < tokens.end)
-            .map(|page| page.page)
-            .collect();
-        if pages.is_empty() {
-            return Err("no tensor blocks intersect token range".to_owned().into());
-        }
+        let pages = self.tensor_pages(id, tensor, &tokens)?;
         write_staged(output, false, |file| {
             let mut output = BufWriter::with_capacity(128 * 1024, file);
-            let mut coalescing = Coalescing::default();
+            let mut read_state = RestoreReads::default();
             let mut written = false;
             for page in pages {
                 let entries = self.page(id, page)?;
                 written |= self.write_entries(
-                    entries.iter().filter(|entry| {
-                        entry.span.name == tensor
-                            && entry.span.first_token < tokens.end
-                            && entry.span.first_token + entry.span.token_count > tokens.start
-                    }),
+                    entries
+                        .iter()
+                        .filter(|entry| entry.intersects(tensor, &tokens)),
                     &mut output,
-                    &mut coalescing,
+                    &mut read_state,
                 )?;
             }
             if !written {
@@ -320,6 +314,31 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
             output.flush().map_err(io_error)
         })?;
         Ok(())
+    }
+
+    fn tensor_pages(
+        &self,
+        id: usize,
+        tensor: &str,
+        tokens: &Range<u64>,
+    ) -> Result<Vec<usize>, String> {
+        let tensor_pages = self.root.snapshots[id]
+            .tensors
+            .get(tensor)
+            .ok_or_else(|| "unknown archive tensor".to_owned())?;
+        if tokens.start >= tokens.end {
+            return Err("empty token range".into());
+        }
+        let pages: Vec<_> = tensor_pages
+            .iter()
+            .skip_while(|page| page.end <= tokens.start)
+            .take_while(|page| page.first < tokens.end)
+            .map(|page| page.page)
+            .collect();
+        if pages.is_empty() {
+            return Err("no tensor blocks intersect token range".into());
+        }
+        Ok(pages)
     }
 
     fn snapshot(&self, name: &str, range: Range<usize>) -> Result<usize, String> {
@@ -385,7 +404,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         &mut self,
         mut entries: impl Iterator<Item = &'a Entry>,
         output: &mut impl Write,
-        coalescing: &mut Coalescing,
+        read_state: &mut RestoreReads,
     ) -> Result<bool, String> {
         let mut wrote = false;
         let mut window = Vec::with_capacity(READ_WINDOW);
@@ -394,31 +413,56 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
             if window.is_empty() {
                 return Ok(wrote);
             }
-            let mut reads = self.prefetch(&window, coalescing);
+            let mut reads = self.prefetch(&window, read_state);
             for entry in window.drain(..) {
-                output
-                    .write_all(&self.read_entry(entry, &mut reads, coalescing)?)
-                    .map_err(io_error)?;
+                if let Some(position) = read_state.decoded_position(entry) {
+                    let cached = read_state
+                        .decoded
+                        .entries
+                        .remove(position)
+                        .expect("matched decoded entry");
+                    output.write_all(&cached.1.raw).map_err(io_error)?;
+                    read_state.decoded.entries.push_back(cached);
+                } else {
+                    let raw = self.read_entry(entry, &mut reads, read_state)?;
+                    output.write_all(&raw).map_err(io_error)?;
+                    let len = raw.len();
+                    read_state.decoded.push(
+                        DecodedEntry {
+                            object: entry.object.clone(),
+                            base: entry.base.clone(),
+                            raw,
+                        },
+                        len,
+                    );
+                }
+            }
+            for read in reads {
+                let len = read.bytes.len();
+                read_state.recent.push(read, len);
             }
             wrote = true;
         }
     }
 
-    fn prefetch(&mut self, entries: &[&Entry], coalescing: &mut Coalescing) -> Vec<ReadBuffer> {
-        if entries.len() < 2 || !coalescing.enabled() {
+    fn prefetch(&mut self, entries: &[&Entry], read_state: &mut RestoreReads) -> Vec<ReadBuffer> {
+        if entries.len() < 2 || !read_state.enabled() {
             return Vec::new();
         }
-        let ranges = entries.iter().flat_map(|entry| {
-            let base = entry
-                .base
-                .as_ref()
-                .filter(|base| self.base_position(base).is_none());
-            std::iter::once(&entry.object)
-                .chain(base)
-                .map(Payload::range)
-        });
+        let ranges = entries
+            .iter()
+            .filter(|entry| read_state.decoded_position(entry).is_none())
+            .flat_map(|entry| {
+                let base = entry
+                    .base
+                    .as_ref()
+                    .filter(|base| self.base_position(base).is_none());
+                std::iter::once(&entry.object)
+                    .chain(base)
+                    .map(Payload::range)
+            });
         let requests = ranges.collect();
-        coalescing.read(&mut self.archive, requests)
+        read_state.read(&mut self.archive, requests)
     }
 
     fn base_position(&self, base: &Payload) -> Option<usize> {
@@ -433,11 +477,11 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         &mut self,
         entry: &Entry,
         reads: &mut Vec<ReadBuffer>,
-        coalescing: &mut Coalescing,
+        read_state: &mut RestoreReads,
     ) -> Result<Vec<u8>, String> {
         let object = &entry.object;
         let Some(base) = &entry.base else {
-            return self.decode_payload(object, reads, coalescing, |encoded| {
+            return self.decode_payload(object, reads, read_state, |encoded| {
                 decode_object_sized(encoded, object.dtype, object.len, &object.digest)
             });
         };
@@ -446,7 +490,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
                 .remove(position)
                 .expect("matched cache entry")
         } else {
-            let raw = self.decode_payload(base, reads, coalescing, |encoded| {
+            let raw = self.decode_payload(base, reads, read_state, |encoded| {
                 decode_object_sized(encoded, base.dtype, base.len, &base.digest)
             })?;
             (base.clone(), Arc::new(raw))
@@ -454,7 +498,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         let raw = Arc::clone(&cached.1);
         self.base_cache.push_front(cached);
         self.base_cache.truncate(CACHE_ENTRIES);
-        self.decode_payload(object, reads, coalescing, |encoded| {
+        self.decode_payload(object, reads, read_state, |encoded| {
             decode_delta_sized(encoded, &raw, object.dtype, object.len, &object.digest)
         })
     }
@@ -463,7 +507,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         &mut self,
         payload: &Payload,
         reads: &mut Vec<ReadBuffer>,
-        coalescing: &mut Coalescing,
+        read_state: &mut RestoreReads,
         decode: impl Fn(&[u8]) -> Result<Vec<u8>, String>,
     ) -> Result<Vec<u8>, String> {
         if let Some(bytes) = reads
@@ -479,7 +523,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
             return Ok(raw);
         }
         // Retry a selected object precisely before resorting to parity.
-        let encoded = self.read_payload(payload, reads, coalescing)?;
+        let encoded = self.read_payload(payload, reads, read_state)?;
         let raw = decode(&encoded)?;
         // Only protected objects can contribute to another repair in this window.
         if payload.protection.is_some() {
@@ -495,7 +539,7 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         &mut self,
         p: &Payload,
         reads: &[ReadBuffer],
-        coalescing: &mut Coalescing,
+        read_state: &mut RestoreReads,
     ) -> Result<Vec<u8>, String> {
         let result = fetch(&mut self.archive, p.offset, p.encoded_len);
         let Some(protection) = &p.protection else {
@@ -506,25 +550,8 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
         {
             return Ok(bytes);
         }
-        let stripe: Repair = parse(&self.root.repair[protection.stripe].checked(&mut self.index)?)?;
-        let mut target = None;
-        let mut end = ARCHIVE_MAGIC.len() as u64;
-        if stripe.members.is_empty()
-            || stripe.members.len() > STRIPE
-            || !stripe.parity.within(8, self.root_offset, MAX_BLOCK + 1)
-        {
-            return Err("invalid archive repair stripe".into());
-        }
-        for (i, blob) in stripe.members.iter().enumerate() {
-            if !blob.within(end, self.root.payload_end, stripe.parity.len) {
-                return Err("invalid archive repair member bounds".into());
-            }
-            end = blob.offset + blob.len as u64;
-            if blob.offset == p.offset && blob.len == p.encoded_len && blob.sha == protection.sha {
-                target = Some(i);
-            }
-        }
-        let target = target.ok_or("repair stripe does not contain target object")?;
+        let stripe = self.repair_stripe(protection.stripe)?;
+        let target = stripe.target(p, protection)?;
         let mut repaired = stripe.parity.checked(&mut self.index)?;
         // A range buffer can include unrelated or corrupt bytes. Verify each
         // surviving member against the stripe descriptor before applying parity.
@@ -533,37 +560,124 @@ impl<I: RangeRead, A: RangeRead> RangeArchive<I, A> {
             if i == target {
                 continue;
             }
-            if let Some(bytes) = blob.buffered(reads) {
+            let available = reads
+                .iter()
+                .rev()
+                .chain(read_state.recent.entries.iter().rev().map(|(_, read)| read));
+            if let Some(bytes) = blob.buffered(available) {
                 xor(&mut repaired, bytes);
             } else {
                 missing.push(blob);
             }
         }
-        let siblings = coalescing.read(
+        let siblings = read_state.read(
             &mut self.archive,
             missing.iter().map(|blob| blob.range()).collect(),
         );
+        let mut exact = Vec::new();
         for blob in missing {
-            if let Some(bytes) = blob.buffered(&siblings) {
+            if let Some(bytes) = blob.buffered(siblings.iter().rev()) {
                 xor(&mut repaired, bytes);
             } else {
-                xor(&mut repaired, &blob.checked(&mut self.archive)?);
+                let bytes = blob.checked(&mut self.archive)?;
+                xor(&mut repaired, &bytes);
+                exact.push(ReadBuffer {
+                    offset: blob.offset,
+                    bytes,
+                });
             }
         }
         repaired.truncate(p.encoded_len);
         if digest(&repaired) != protection.sha {
             return Err("reconstructed archive object failed authentication".into());
         }
+        for read in siblings.into_iter().chain(exact) {
+            let len = read.bytes.len();
+            read_state.recent.push(read, len);
+        }
         Ok(repaired)
+    }
+
+    fn repair_stripe(&mut self, id: usize) -> Result<Repair, String> {
+        let stripe: Repair = parse(&self.root.repair[id].checked(&mut self.index)?)?;
+        if stripe.members.is_empty()
+            || stripe.members.len() > STRIPE
+            || !stripe.parity.within(8, self.root_offset, MAX_BLOCK + 1)
+        {
+            return Err("invalid archive repair stripe".into());
+        }
+        let mut end = ARCHIVE_MAGIC.len() as u64;
+        for blob in &stripe.members {
+            if !blob.within(end, self.root.payload_end, stripe.parity.len) {
+                return Err("invalid archive repair member bounds".into());
+            }
+            end = blob.range().end;
+        }
+        Ok(stripe)
+    }
+}
+
+impl Repair {
+    fn target(&self, payload: &Payload, protection: &Protection) -> Result<usize, String> {
+        self.members
+            .iter()
+            .position(|blob| {
+                blob.offset == payload.offset
+                    && blob.len == payload.encoded_len
+                    && blob.sha == protection.sha
+            })
+            .ok_or_else(|| "repair stripe does not contain target object".into())
     }
 }
 
 #[derive(Default)]
-struct Coalescing {
+struct RestoreReads {
     rejected: u8,
+    decoded: Reuse<DecodedEntry>,
+    recent: Reuse<ReadBuffer>,
 }
 
-impl Coalescing {
+struct DecodedEntry {
+    object: Payload,
+    base: Option<Payload>,
+    raw: Vec<u8>,
+}
+
+struct Reuse<T> {
+    entries: VecDeque<(usize, T)>,
+    bytes: usize,
+}
+
+impl<T> Default for Reuse<T> {
+    fn default() -> Self {
+        Self {
+            entries: VecDeque::new(),
+            bytes: 0,
+        }
+    }
+}
+
+impl<T> Reuse<T> {
+    fn push(&mut self, item: T, len: usize) {
+        while self.entries.len() >= REUSE_ENTRIES || self.bytes + len > REUSE_BYTES {
+            let Some((old, _)) = self.entries.pop_front() else {
+                return;
+            };
+            self.bytes -= old;
+        }
+        self.entries.push_back((len, item));
+        self.bytes += len;
+    }
+}
+
+impl RestoreReads {
+    fn decoded_position(&self, entry: &Entry) -> Option<usize> {
+        self.decoded
+            .entries
+            .iter()
+            .rposition(|(_, cached)| cached.object == entry.object && cached.base == entry.base)
+    }
+
     fn enabled(&self) -> bool {
         self.rejected < MAX_REJECTED_READS
     }
@@ -723,10 +837,88 @@ fn xor(destination: &mut [u8], bytes: &[u8]) {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ParityLayout {
+    #[default]
+    Locality,
+    Spread,
+}
+
+fn stripe_width(batch: &[usize], objects: &[Object]) -> usize {
+    batch
+        .iter()
+        .map(|&id| objects[id].encoded_len)
+        .max()
+        .unwrap_or(0)
+}
+
+// Reassign already budgeted members. Keep the original coverage and use only
+// leftover parity bytes if spreading changes the maxima of individual stripes.
+fn spread_stripes(batches: &mut [Vec<usize>], objects: &[Object], remaining: &mut u64) {
+    let mut groups = BTreeMap::<usize, Vec<usize>>::new();
+    for (stripe, batch) in batches.iter().enumerate() {
+        groups
+            .entry(stripe_width(batch, objects).next_power_of_two())
+            .or_default()
+            .push(stripe);
+    }
+    for stripes in groups.values_mut() {
+        stripes.sort_unstable_by_key(|&stripe| {
+            batches[stripe].iter().map(|&id| objects[id].offset).min()
+        });
+        for group in stripes.chunks(STRIPE) {
+            if group.len() < 2 {
+                continue;
+            }
+            let mut members: Vec<_> = group.iter().flat_map(|&id| &batches[id]).copied().collect();
+            members.sort_unstable_by_key(|&id| objects[id].offset);
+            let mut spread = vec![Vec::new(); group.len()];
+            for (position, id) in members.into_iter().enumerate() {
+                spread[position % group.len()].push(id);
+            }
+            let cost = spread
+                .iter()
+                .map(|s| stripe_width(s, objects) as u64)
+                .sum::<u64>();
+            let original = group
+                .iter()
+                .map(|&s| stripe_width(&batches[s], objects) as u64)
+                .sum::<u64>();
+            if cost <= original + *remaining
+                && minimum_separation(spread.iter(), objects)
+                    > minimum_separation(group.iter().map(|&stripe| &batches[stripe]), objects)
+            {
+                *remaining = *remaining + original - cost;
+                for (&stripe, replacement) in group.iter().zip(spread) {
+                    batches[stripe] = replacement;
+                }
+            }
+        }
+    }
+}
+
+fn minimum_separation<'a>(
+    stripes: impl Iterator<Item = &'a Vec<usize>>,
+    objects: &[Object],
+) -> u64 {
+    stripes
+        .filter_map(|stripe| {
+            let mut members: Vec<_> = stripe.iter().map(|&id| &objects[id]).collect();
+            members.sort_unstable_by_key(|o| o.offset);
+            members
+                .windows(2)
+                .map(|pair| pair[1].offset - (pair[0].offset + pair[0].encoded_len as u64))
+                .min()
+        })
+        .min()
+        .unwrap_or(u64::MAX)
+}
+
 fn repair_stripes(
     archive: &mut Archive,
     output: &mut File,
     budget: u64,
+    layout: ParityLayout,
 ) -> Result<(Vec<Blob>, HashMap<usize, Protection>), String> {
     let objects = &archive.index.objects;
     let mut reach = vec![0; objects.len()];
@@ -760,20 +952,24 @@ fn repair_stripes(
         )
     });
     let mut remaining = budget;
+    let mut selected = Vec::new();
+    for batch in batches {
+        let width = stripe_width(batch, objects) as u64;
+        if width <= remaining {
+            remaining -= width;
+            selected.push(batch.to_vec());
+        }
+    }
+    if layout == ParityLayout::Spread {
+        spread_stripes(&mut selected, objects, &mut remaining);
+    }
     let mut references = Vec::new();
     let mut protected = HashMap::new();
-    for batch in batches {
-        let width = batch
-            .iter()
-            .map(|&id| objects[id].encoded_len)
-            .max()
-            .unwrap_or(0);
-        if width as u64 > remaining {
-            continue;
-        }
+    for batch in selected {
+        let width = stripe_width(&batch, objects);
         let mut parity = vec![0; width];
         let mut members = Vec::with_capacity(batch.len());
-        for &id in batch {
+        for id in batch {
             let object = &objects[id];
             let checked = super::checked_object(&mut archive.file, objects, id)?;
             let sha = digest(&checked.encoded);
@@ -793,7 +989,6 @@ fn repair_stripes(
         }
         members.sort_unstable_by_key(|entry| entry.offset);
         let parity = append(output, &parity)?;
-        remaining -= width as u64;
         references.push(append(
             output,
             &serialise(&Repair { members, parity }, MAX_PAGE)?,
@@ -807,6 +1002,7 @@ pub(super) fn build(
     sha: &str,
     output: &Path,
     parity_budget: u64,
+    layout: ParityLayout,
 ) -> Result<String, String> {
     let mut archive = Archive::open(archive_path, sha).map_err(|e| e.to_string())?;
     let mut root = Root {
@@ -823,7 +1019,7 @@ pub(super) fn build(
     write_staged(output, false, |file| {
         file.write_all(MAGIC).map_err(io_error)?;
         let protected = if parity_budget > 0 {
-            let (refs, objects) = repair_stripes(&mut archive, file, parity_budget)?;
+            let (refs, objects) = repair_stripes(&mut archive, file, parity_budget, layout)?;
             if refs.is_empty() {
                 return Err("parity budget cannot protect an archive stripe".into());
             }
@@ -884,6 +1080,25 @@ pub(super) enum Selection<'a> {
     Tensor(&'a str, Range<u64>),
 }
 
+pub(super) fn report_files(
+    archive_path: &Path,
+    index_path: &Path,
+    root: &str,
+    name: &str,
+    selection: Option<Selection<'_>>,
+    gap: u64,
+) -> Result<RecoveryReport, String> {
+    let mut archive = open_files(archive_path, index_path, root)?;
+    match selection {
+        None => archive.recovery_report(name, None, gap),
+        Some(Selection::Blocks(blocks)) => archive.recovery_report(name, Some(blocks), gap),
+        Some(Selection::Tensor(tensor, tokens)) => {
+            archive.tensor_recovery_report(name, tensor, tokens, gap)
+        }
+    }
+    .map_err(|err| err.to_string())
+}
+
 pub(super) fn restore_files(
     archive_path: &Path,
     index_path: &Path,
@@ -892,16 +1107,24 @@ pub(super) fn restore_files(
     selection: Selection<'_>,
     output: &Path,
 ) -> Result<(), String> {
+    let mut archive = open_files(archive_path, index_path, root)?;
+    match selection {
+        Selection::Blocks(blocks) => archive.restore_range(name, blocks, output),
+        Selection::Tensor(tensor, tokens) => {
+            archive.restore_tensor_range(name, tensor, tokens, output)
+        }
+    }
+    .map_err(|err| err.to_string())
+}
+
+fn open_files(
+    archive_path: &Path,
+    index_path: &Path,
+    root: &str,
+) -> Result<RangeArchive<File, File>, String> {
     let archive = open_regular(archive_path).map_err(io_error)?;
     let index = open_regular(index_path).map_err(io_error)?;
     let archive_len = archive.metadata().map_err(io_error)?.len();
     let index_len = index.metadata().map_err(io_error)?.len();
-    RangeArchive::open(index, index_len, archive, archive_len, root)
-        .and_then(|mut archive| match selection {
-            Selection::Blocks(blocks) => archive.restore_range(name, blocks, output),
-            Selection::Tensor(tensor, tokens) => {
-                archive.restore_tensor_range(name, tensor, tokens, output)
-            }
-        })
-        .map_err(|e| e.to_string())
+    RangeArchive::open(index, index_len, archive, archive_len, root).map_err(|err| err.to_string())
 }

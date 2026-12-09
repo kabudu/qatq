@@ -218,6 +218,96 @@ after reading the footer, the default still reads the footer and root
 exactly. These timings model request cost on a local S3-compatible endpoint.
 
 
+### Recovery reports and spread parity
+
+`recovery-report` models a single contiguous unreadable byte range entirely
+inside the encoded archive payload. It follows the selected objects and
+their delta bases through verified index pages and stripe descriptors. It
+assumes an intact archive header, trusted companion index, and valid,
+readable parity. QATQ opens the archive and reads its header. The report
+uses metadata for the analysis and performs no payload or parity reads.
+Use an actual restore to check the current health of stored bytes.
+
+```sh
+# Build a spread layout and save the returned root in trusted metadata.
+root=$(qatq checkpoint archive index history.qatqarc "$archive_sha" \
+  spread.qatqidx --parity-bytes 1048576 --parity-layout spread)
+
+# Ask about a 4 KiB gap for the whole snapshot, selected blocks or a tensor range.
+qatq checkpoint archive recovery-report history.qatqarc spread.qatqidx "$root" edited 4096
+qatq checkpoint archive recovery-report history.qatqarc spread.qatqidx "$root" edited 4096 64 128
+qatq checkpoint archive recovery-report history.qatqarc spread.qatqidx "$root" edited 4096 k.layer.4 128 192
+```
+
+The JSON report includes `guaranteed_gap_bytes`, the largest single gap the
+selection can survive at every payload offset. For the requested gap size,
+`unrecoverable_starts` counts byte offsets where the selection would fail.
+A zero count means the model predicts recovery for every possible start.
+`shortest_failure` gives a half-open counterexample, the dependency and
+optional second stripe member it hits, and how many selected blocks use
+that dependency. Rust callers with a `RangeArchive` use `recovery_report`
+or `tensor_recovery_report`.
+
+Spread parity redistributes already selected objects among stripes when it
+improves their minimum physical separation and fits the same budget.
+Tight budgets or small groups can leave some stripes unchanged. A stripe
+still repairs at most one missing member, and spreading can require more
+GETs to repair an isolated fault. Locality stays the default. Existing
+readers can use the new companion index with its newly returned root.
+Keep the companion available separately from the archive.
+
+The range reader now retains up to 32 decoded objects and 32 encoded range
+buffers for the current restore, capped at 4 MiB of bytes in each cache.
+Decoded reuse requires the same indexed object and base. A stripe member
+from an earlier buffer still needs its authenticated encoded digest
+before it can contribute to parity. Staged publication protects existing
+destinations when a restore fails.
+
+### v0.7.3 measurements
+
+Both versions used the same Qwen2.5-0.5B-Instruct f16 and bf16 captures from
+the previous benchmark. HTTP tests used SeaweedFS 4.57 on loopback. The
+64-block and tensor cases used 12 interleaved cold-reader trials per
+configuration with 8 ms added per GET. The whole snapshot used eight
+trials without added delay. Every successful restore matched the original
+bytes.
+
+| Workload | Total GETs, v0.7.2 to v0.7.3 locality | f16 response bytes | bf16 response bytes |
+| --- | ---: | ---: | ---: |
+| Blocks `64..128` | 21 to 18 | 458,181 to 458,142 | 382,797 to 382,758 |
+| Tensor `v.layer.0`, tokens `32..480` | 8 to 7 | 88,997 to 86,006 | 81,342 to 78,907 |
+| All 817 blocks | 217 to 169 | 5,536,943 to 5,533,341 | 4,474,584 to 4,471,538 |
+
+The tensor case saved 12.5% of GETs, below the 20% target. The full snapshot
+saved 22.1%. The 64-block median was 235 to 200 ms on f16 and 241 to 210 ms
+on bf16. Whole-snapshot p95 from eight local runs varied by dtype, rising
+from 144 to 165 ms on f16 and falling from 149 to 121 ms on bf16.
+
+At the same 1 MiB parity payload cap, the locality index reproduced the
+v0.7.2 companion byte-for-byte. Both layouts covered all 65 dependencies
+in the tested 64-block selection.
+
+| Dtype | Parity bytes, locality to spread | Guaranteed gap, locality to spread | Failing starts for a 4 KiB gap |
+| --- | ---: | ---: | ---: |
+| f16 | 677,181 to 680,433 | 1 to 8,890 bytes | 232,315 to 0 |
+| bf16 | 543,454 to 540,077 | 1 to 7,106 bytes | 230,861 to 0 |
+
+When the cap was tightened to the original **actual** parity bytes for
+each capture, spread still reduced failing starts for 4 KiB gaps by
+86.4% for f16 and 86.9% for bf16. The guaranteed gap under those tighter
+caps stayed at one byte. For the single-fault HTTP case, locality on the
+candidate used 22 GETs and spread used 28 on both captures.
+
+On each capture, we injected 132 distinct contiguous losses of different
+lengths and checked the outcomes against an independent dependency and
+stripe calculation. Spread restored 130 of 132, compared with 69 for
+f16 and 72 for bf16 using locality. These deliberately selected offsets
+do not estimate a real-world fault rate. Above-budget failures left no
+partial output or staging file and preserved existing destinations,
+including failures after 293,400 healthy bytes on f16 and 423,716 on bf16.
+The byte-exact repair also worked when the spread sidecar was read by
+the published v0.7.2 CLI.
+
 ## Reversible layout maps
 
 Use a v1 canonical checkpoint layout with the same model, runtime semantics,

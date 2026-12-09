@@ -1,7 +1,7 @@
 //! Indexed, byte-exact access to immutable checkpoint archives.
 
 mod range;
-pub use range::{RangeArchive, RangeRead};
+pub use range::{RangeArchive, RangeRead, RecoveryFailure, RecoveryReport};
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -28,7 +28,8 @@ const BASE_INDEX_OVERHEAD: usize = 13;
 
 const HELP: &str = "\
 qatq checkpoint archive pack <archive> <identity.json> <name> <manifest.json> <manifest-sha256> <store> [...] [--independent]
-qatq checkpoint archive index <archive> <index-sha256> <range-index> [--parity-bytes <limit>]
+qatq checkpoint archive index <archive> <index-sha256> <range-index> [--parity-bytes <limit>] [--parity-layout <locality|spread>]
+qatq checkpoint archive recovery-report <archive> <range-index> <root-sha256> <name> <gap-bytes> [<first-block> <end-block> | <tensor> <first-token> <end-token>]
 qatq checkpoint archive range <archive> <range-index> <root-sha256> <name> <first-block> <end-block> <output>
 qatq checkpoint archive tensor-range <archive> <range-index> <root-sha256> <name> <tensor> <first-token> <end-token> <output>
 qatq checkpoint archive list <archive> <index-sha256>
@@ -219,15 +220,81 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
             return Ok(());
         }
         ["index", archive, sha, output, flags @ ..] => {
-            let budget = match flags {
-                [] => 0,
-                ["--parity-bytes", bytes] => bytes
-                    .parse::<u64>()
-                    .map_err(|_| "invalid parity byte budget")?,
+            let mut budget = None;
+            let mut layout = None;
+            for flag in flags.chunks(2) {
+                match flag {
+                    ["--parity-bytes", bytes] if budget.is_none() => {
+                        budget = Some(
+                            bytes
+                                .parse::<u64>()
+                                .map_err(|_| "invalid parity byte budget")?,
+                        );
+                    }
+                    ["--parity-layout", policy] if layout.is_none() => {
+                        layout = Some(match *policy {
+                            "locality" => range::ParityLayout::Locality,
+                            "spread" => range::ParityLayout::Spread,
+                            _ => {
+                                return Err(
+                                    "invalid parity layout, expected locality or spread".into()
+                                );
+                            }
+                        });
+                    }
+                    _ => return Err(HELP.to_owned()),
+                }
+            }
+            let budget = budget.unwrap_or(0);
+            if budget == 0 && layout.is_some() {
+                return Err("parity layout requires a positive parity byte budget".into());
+            }
+            let root = range::build(
+                Path::new(archive),
+                sha,
+                Path::new(output),
+                budget,
+                layout.unwrap_or_default(),
+            )?;
+            println!("{root}");
+            return Ok(());
+        }
+        [
+            "recovery-report",
+            archive,
+            index,
+            root,
+            name,
+            gap,
+            selection @ ..,
+        ] => {
+            let gap = gap.parse::<u64>().map_err(|_| "invalid gap size")?;
+            let selection = match selection {
+                [] => None,
+                [first, end] => {
+                    let first = first.parse::<usize>().map_err(|_| "invalid first block")?;
+                    let end = end.parse::<usize>().map_err(|_| "invalid end block")?;
+                    Some(range::Selection::Blocks(first..end))
+                }
+                [tensor, first, end] => {
+                    let first = first.parse::<u64>().map_err(|_| "invalid first token")?;
+                    let end = end.parse::<u64>().map_err(|_| "invalid end token")?;
+                    Some(range::Selection::Tensor(tensor, first..end))
+                }
                 _ => return Err(HELP.to_owned()),
             };
-            let root = range::build(Path::new(archive), sha, Path::new(output), budget)?;
-            println!("{root}");
+            let report = range::report_files(
+                Path::new(archive),
+                Path::new(index),
+                root,
+                name,
+                selection,
+                gap,
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string(&report).map_err(|err| err.to_string())?
+            );
             return Ok(());
         }
         ["range", archive, index, root, name, first, end, output] => {
