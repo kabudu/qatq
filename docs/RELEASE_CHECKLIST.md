@@ -190,6 +190,16 @@ example, use `0.7.0` to publish the source at the existing `v0.7.0` tag. A
 retry succeeds without uploading again if the registry already has that version
 from the same release commit.
 
+## Release Workflow Changes
+
+Changes to the release workflow or cargo-dist configuration run the artifact
+matrix on pull requests without publishing or using Apple credentials.
+Before updating cargo-dist, update the pinned installer version and both
+installer SHA-256 values in the workflow. Confirm that the packaging
+matrix and Arm native codec tests pass. Apple signing credentials belong
+only to the macOS build step, and notarization credentials belong only to
+the macOS notarization step.
+
 ## Required GitHub Secrets And Variables
 
 Secrets:
