@@ -531,6 +531,35 @@ experimental shared exponent codebook won the size selection on only
 15 sub-blocks across all eight cases and missed the restore gate. The
 indexed format uses the established independent coding modes.
 
+### Dense indexed research prototype
+
+The separately reviewed prototype adds `--dense-indexed-sub-blocks` to
+`qatq checkpoint native encode`. It tries doubling the independent
+sub-block size up to 32 KiB and selects that layout only when the complete
+artifact is at least 2% smaller. It uses the same authenticated directory
+and per-payload SHA-256 hashes. Existing readers can open outputs whose
+records fit the previous 16 KiB limit. An artifact containing larger
+records has the `QATQND16` magic and requires a decoder from this branch.
+The ordinary indexed encoder remains the recommended format for range reads.
+
+```sh
+root=$(qatq checkpoint native encode bf16 tensor.bf16le tensor.qatqni --dense-indexed-sub-blocks)
+qatq checkpoint native decode tensor.qatqni restored.bf16le --jobs 4
+cmp tensor.bf16le restored.bf16le
+qatq checkpoint native range tensor.qatqni "$root" 32 64 selected.bf16le
+```
+
+The prototype missed its promotion gates on Apple M4. Over 36 interleaved
+trials per case on the eight v0.7.5 workloads and two held-out TinyStories
+15M captures, it saved 2.92% in aggregate against v0.7.5 indexed sub-blocks.
+The largest median full-restore slowdowns were 7.41% at one worker and
+7.98% at four concurrent workers across artifacts. Cold 32-value requests
+stayed at three reads, but fetched 1.16% to 69.89% more bytes. Both formats
+restored every tested byte exactly. The separately tried shared Zstd
+dictionary saved less than 0.4% in its screening runs after dictionary
+overhead. This branch is an experiment and its larger-record format may
+change. [Held-out GGUF](https://huggingface.co/ggml-org/models-moved/blob/aa8fd9b9b46c50f05dd4eac3ba4ea456e5cdafaa/tinyllamas/stories15M-q4_0.gguf)
+
 ## Parallel packing and restore
 
 For a local checkpoint store, add `--jobs` after the output path to process

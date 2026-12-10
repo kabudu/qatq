@@ -5,9 +5,10 @@ use std::ops::Range;
 use sha2::{Digest, Sha256};
 
 use super::{
-    DIGEST, Dtype, EXPONENT, HEADER, INDEXED_MAGIC, INDEXED_RECORD, LENGTH_BITS, LENGTH_MASK,
-    MAGIC, MAX_ENCODED, MAX_RECORDS, MIN_SUBBLOCK, PREFIX, RAW, RECORD, block_sha256,
-    decode_exponents, decode_lanes, directory_hash, fields, hex_digest, subblock_bytes,
+    DENSE_MAGIC, DIGEST, Dtype, EXPONENT, HEADER, INDEXED_MAGIC, INDEXED_RECORD, LENGTH_BITS,
+    LENGTH_MASK, MAGIC, MAX_DENSE_SUBBLOCK, MAX_ENCODED, MAX_RECORDS, MIN_SUBBLOCK, PREFIX, RAW,
+    RECORD, block_sha256, decode_exponents, decode_lanes, directory_hash, fields, hex_digest,
+    subblock_bytes,
 };
 
 pub(super) struct Record {
@@ -71,6 +72,7 @@ pub(super) struct Header {
     len: usize,
     count: usize,
     indexed: bool,
+    dense: bool,
 }
 
 impl Header {
@@ -78,9 +80,10 @@ impl Header {
         if !(HEADER as u64..=MAX_ENCODED as u64).contains(&encoded_len) {
             return Err("invalid native sub-block encoded length".into());
         }
-        let indexed = match &header[..8] {
-            magic if magic == MAGIC => false,
-            magic if magic == INDEXED_MAGIC => true,
+        let (indexed, dense) = match &header[..8] {
+            magic if magic == MAGIC => (false, false),
+            magic if magic == INDEXED_MAGIC => (true, false),
+            magic if magic == DENSE_MAGIC => (true, true),
             _ => return Err("invalid native sub-block header".into()),
         };
         let dtype = super::super::read_dtype(header[8])?;
@@ -104,6 +107,7 @@ impl Header {
             len,
             count,
             indexed,
+            dense,
         };
         if (HEADER + parsed.directory_len()) as u64 >= encoded_len {
             return Err("truncated native sub-block directory".into());
@@ -124,6 +128,7 @@ pub(super) struct Index {
     pub(super) dtype: Dtype,
     pub(super) len: usize,
     pub(super) indexed: bool,
+    pub(super) dense: bool,
     pub(super) records: Vec<Record>,
 }
 
@@ -151,6 +156,11 @@ impl Index {
         let mut raw_offset = 0;
         let subblock = subblock_bytes(header.len);
         let (_, _, exponent_shift) = fields(header.dtype);
+        let max_subblock = if header.dense {
+            MAX_DENSE_SUBBLOCK
+        } else {
+            4 * MIN_SUBBLOCK
+        };
         for entry in directory.chunks_exact(width) {
             let mode = entry[0];
             let size = u16::from_le_bytes([entry[1], entry[2]]) as usize;
@@ -164,7 +174,7 @@ impl Index {
             };
             let raw_end = raw_offset + raw_len;
             if raw_len == 0
-                || raw_len > 4 * MIN_SUBBLOCK
+                || raw_len > max_subblock
                 || !raw_len.is_multiple_of(2)
                 || raw_end > header.len
                 || !(1..=raw_len).contains(&size)
@@ -192,6 +202,7 @@ impl Index {
             dtype: header.dtype,
             len: header.len,
             indexed: header.indexed,
+            dense: header.dense,
             records,
         })
     }
@@ -257,11 +268,11 @@ pub(super) struct IndexedWriter {
 }
 
 impl IndexedWriter {
-    pub(super) fn new(dtype: Dtype, raw_len: usize, count: usize) -> Self {
+    pub(super) fn new(dtype: Dtype, raw_len: usize, count: usize, dense: bool) -> Self {
         let body = HEADER + count * INDEXED_RECORD;
         let mut bytes = Vec::with_capacity(body + raw_len);
         bytes.resize(body, 0);
-        bytes[..8].copy_from_slice(INDEXED_MAGIC);
+        bytes[..8].copy_from_slice(if dense { DENSE_MAGIC } else { INDEXED_MAGIC });
         bytes[8] = dtype.id();
         let length = raw_len as u32 | ((count as u32) << LENGTH_BITS);
         bytes[9..PREFIX].copy_from_slice(&length.to_le_bytes());

@@ -9,7 +9,9 @@ use crate::fast_paths::{
 };
 
 mod subblock;
-pub use subblock::{SubblockReader, encode_indexed_subblocks, encode_subblocks};
+pub use subblock::{
+    SubblockReader, encode_dense_indexed_subblocks, encode_indexed_subblocks, encode_subblocks,
+};
 
 const MAGIC: &[u8; 8] = b"QATQNT16";
 const HEADER: usize = 8 + 1 + 1 + 4 + 32;
@@ -137,7 +139,10 @@ pub fn decode_block_with_jobs(
     if !(1..=super::parallel::MAX_JOBS).contains(&jobs) {
         return Err("checkpoint --jobs must be between 1 and 16".into());
     }
-    if packed.starts_with(subblock::MAGIC) || packed.starts_with(subblock::INDEXED_MAGIC) {
+    if packed.starts_with(subblock::MAGIC)
+        || packed.starts_with(subblock::INDEXED_MAGIC)
+        || packed.starts_with(subblock::DENSE_MAGIC)
+    {
         return subblock::decode(packed, jobs);
     }
     if packed.len() < HEADER || &packed[..8] != MAGIC {
@@ -212,9 +217,13 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
                     let (bytes, root) = encode_indexed_subblocks(&raw, dtype)?;
                     (bytes, output, Some(root))
                 }
+                ["--dense-indexed-sub-blocks"] => {
+                    let (bytes, root) = encode_dense_indexed_subblocks(&raw, dtype)?;
+                    (bytes, output, Some(root))
+                }
                 _ => {
                     return Err(
-                        "expected optional --sub-blocks or --indexed-sub-blocks flag".into(),
+                        "expected optional --sub-blocks, --indexed-sub-blocks or --dense-indexed-sub-blocks flag".into(),
                     );
                 }
             }

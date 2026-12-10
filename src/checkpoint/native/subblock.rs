@@ -21,8 +21,10 @@ use crate::{
 
 pub(super) const MAGIC: &[u8; 8] = b"QATQNS16";
 pub(super) const INDEXED_MAGIC: &[u8; 8] = b"QATQNI16";
+pub(super) const DENSE_MAGIC: &[u8; 8] = b"QATQND16";
 const MIN_PARALLEL_BYTES: usize = 96 * 1024;
 const MIN_SUBBLOCK: usize = 4096;
+const MAX_DENSE_SUBBLOCK: usize = 8 * MIN_SUBBLOCK;
 const MAX_PAYLOAD_READ: usize = 64 * 1024;
 
 const PREFIX: usize = 8 + 1 + 4;
@@ -90,8 +92,71 @@ pub fn encode_indexed_subblocks(
 ) -> Result<(Vec<u8>, String), String> {
     let dtype = super::native_dtype(dtype)?;
     super::validate_length(raw.len())?;
-    let subblock = subblock_bytes(raw.len());
-    let mut writer = IndexedWriter::new(dtype, raw.len(), raw.len().div_ceil(subblock));
+    encode_indexed(raw, dtype, subblock_bytes(raw.len()), false)
+}
+
+/// Try larger independently decodable sub-blocks, keeping the regular indexed
+/// artifact unless the larger groups reduce serialized size by at least 2%.
+/// Returns the artifact and its directory SHA-256 for verified positional reads.
+/// Larger records may increase bytes fetched by a narrow read.
+///
+/// # Errors
+/// Rejects unsupported dtypes, empty or oversized input, and incomplete words.
+pub fn encode_dense_indexed_subblocks(
+    raw: &[u8],
+    dtype: TensorDType,
+) -> Result<(Vec<u8>, String), String> {
+    let dtype = super::native_dtype(dtype)?;
+    super::validate_length(raw.len())?;
+    let size = subblock_bytes(raw.len());
+    let regular = encode_indexed(raw, dtype, size, false)?;
+    if raw.len() <= size {
+        return Ok(regular);
+    }
+    let dense_size = size * 2;
+    let mut writer = IndexedWriter::new(
+        dtype,
+        raw.len(),
+        raw.len().div_ceil(dense_size),
+        dense_size > 4 * MIN_SUBBLOCK,
+    );
+    let mut lanes = Vec::new();
+    for chunk in raw.chunks(dense_size) {
+        let (mode, payload) = encode_chunk(chunk, dtype, &mut lanes)?;
+        let limit = payload.len() - 1;
+        let compact = (chunk.len() >= 128)
+            .then(|| {
+                crate::fast_paths::zstd_compress_planes_flushed_bounded(
+                    &lanes,
+                    chunk.len() / 2,
+                    2,
+                    3,
+                    limit,
+                )
+            })
+            .flatten();
+        match compact {
+            Some(bytes) => writer.push_hashed(1, chunk.len(), &bytes),
+            None => writer.push_hashed(mode, chunk.len(), &payload),
+        }
+    }
+    let dense = writer.finish();
+    // A whole group takes more bytes to fetch for a narrow selection. Require a
+    // material size improvement before choosing it.
+    if dense.0.len() * 100 <= regular.0.len() * 98 {
+        Ok(dense)
+    } else {
+        Ok(regular)
+    }
+}
+
+fn encode_indexed(
+    raw: &[u8],
+    dtype: Dtype,
+    subblock: usize,
+    dense: bool,
+) -> Result<(Vec<u8>, String), String> {
+    let mut writer = IndexedWriter::new(dtype, raw.len(), raw.len().div_ceil(subblock), dense);
     let mut lanes = Vec::new();
     for chunk in raw.chunks(subblock) {
         let (mode, payload) = encode_chunk(chunk, dtype, &mut lanes)?;
@@ -179,7 +244,8 @@ impl<R: RangeRead> SubblockReader<R> {
     /// Rejects invalid ranges, unavailable data and corrupt selected payloads.
     pub fn export_values(&mut self, values: Range<usize>) -> Result<(Vec<u8>, String), String> {
         let (raw, records) = self.index.select(values)?;
-        let mut output = IndexedWriter::new(self.index.dtype, raw.len(), records.len());
+        let mut output =
+            IndexedWriter::new(self.index.dtype, raw.len(), records.len(), self.index.dense);
         let mut decoded = Vec::new();
         let mut lanes = Vec::new();
         visit_payloads(&mut self.source, records, |record, payload| {
@@ -492,6 +558,42 @@ mod tests {
         let header = Header::parse(prefix, data.len() as u64).unwrap();
         let directory = &data[HEADER..HEADER + header.directory_len()];
         Index::parse(header, prefix, directory, data.len() as u64, None).unwrap()
+    }
+
+    #[test]
+    fn dense_index_preserves_bits_and_authenticates_larger_records() {
+        let raw = [0x00, 0x80].repeat(65_536);
+        for dtype in [TensorDType::F16, TensorDType::BF16] {
+            let (packed, root) = encode_dense_indexed_subblocks(&raw, dtype).unwrap();
+            let (indexed, _) = encode_indexed_subblocks(&raw, dtype).unwrap();
+            assert!(packed.len() < indexed.len());
+            assert!(packed.starts_with(DENSE_MAGIC));
+            assert_eq!(
+                encode_dense_indexed_subblocks(&raw, dtype).unwrap(),
+                (packed.clone(), root.clone())
+            );
+            assert_eq!(decode(&packed, 4).unwrap(), (dtype, raw.clone()));
+            let mut reader =
+                SubblockReader::open(Memory(&packed), packed.len() as u64, &root).unwrap();
+            let range = 16_371..35_321;
+            let expected = raw[range.start * 2..range.end * 2].to_vec();
+            assert_eq!(reader.read_values(range.clone()).unwrap(), expected);
+            let (slice, _) = reader.export_values(range.clone()).unwrap();
+            assert_eq!(decode(&slice, 4).unwrap(), (dtype, expected));
+
+            let first = test_index(&packed).records[0].offset;
+            let mut corrupt = packed.clone();
+            corrupt[first] ^= 1;
+            assert!(decode(&corrupt, 4).is_err());
+            let mut reader =
+                SubblockReader::open(Memory(&corrupt), corrupt.len() as u64, &root).unwrap();
+            assert!(reader.read_values(0..32).is_err());
+            assert_eq!(reader.read_values(16384..16416).unwrap(), raw[..64]);
+
+            let mut wrong_magic = packed;
+            wrong_magic[..8].copy_from_slice(INDEXED_MAGIC);
+            assert!(decode(&wrong_magic, 1).is_err());
+        }
     }
 
     #[test]

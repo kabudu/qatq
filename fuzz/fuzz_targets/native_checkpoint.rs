@@ -2,7 +2,9 @@
 
 use libfuzzer_sys::fuzz_target;
 use qatq::{
-    checkpoint::native::{decode_block, encode_indexed_subblocks, encode_subblocks},
+    checkpoint::native::{
+        decode_block, encode_dense_indexed_subblocks, encode_indexed_subblocks, encode_subblocks,
+    },
     TensorDType,
 };
 
@@ -11,7 +13,7 @@ fuzz_target!(|data: &[u8]| {
     let Some((&flags, tail)) = data.split_first() else {
         return;
     };
-    let len = tail.len().min(32 * 1024) & !1;
+    let len = tail.len().min(128 * 1024) & !1;
     if len == 0 {
         return;
     }
@@ -21,10 +23,10 @@ fuzz_target!(|data: &[u8]| {
     } else {
         TensorDType::BF16
     };
-    let encode = if flags & 2 == 0 {
-        encode_subblocks
-    } else {
-        encode_indexed_subblocks
+    let encode = match (flags >> 1) & 3 {
+        0 => encode_subblocks,
+        1 => encode_indexed_subblocks,
+        _ => encode_dense_indexed_subblocks,
     };
     let (mut artifact, _) = encode(raw, dtype).expect("valid typed input");
     assert_eq!(
@@ -39,7 +41,7 @@ fuzz_target!(|data: &[u8]| {
     } % artifact.len();
     artifact[index] ^= 1;
     if let Ok((decoded_dtype, decoded)) = decode_block(&artifact) {
-        assert!(flags & 2 == 0);
+        assert!((flags >> 1) & 3 == 0);
         assert_eq!(decoded_dtype, dtype);
         assert_eq!(decoded, raw);
     }
