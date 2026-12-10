@@ -230,6 +230,8 @@ jobs:
             : "${CODESIGN_CERTIFICATE:?APPLE_CERTIFICATE must be configured}"
             : "${CODESIGN_CERTIFICATE_PASSWORD:?APPLE_CERTIFICATE_PASSWORD must be configured}"
             : "${CODESIGN_IDENTITY:?APPLE_SIGNING_IDENTITY must be configured}"
+          else
+            unset CODESIGN_CERTIFICATE CODESIGN_CERTIFICATE_PASSWORD CODESIGN_IDENTITY CODESIGN_OPTIONS
           fi
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
