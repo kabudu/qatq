@@ -602,7 +602,21 @@ mod tests {
             let digest =
                 directory_hash(&wrong_magic[..PREFIX], &wrong_magic[HEADER..directory_end]);
             wrong_magic[PREFIX..HEADER].copy_from_slice(&digest);
-            assert!(decode(&wrong_magic, 1).is_err());
+            assert_eq!(
+                decode(&wrong_magic, 1).unwrap_err(),
+                "invalid native sub-block record"
+            );
+
+            let mut oversized = wrong_magic;
+            oversized[..8].copy_from_slice(DENSE_MAGIC);
+            oversized[HEADER + 3..HEADER + 5]
+                .copy_from_slice(&((MAX_DENSE_SUBBLOCK + 2) as u16).to_le_bytes());
+            let digest = directory_hash(&oversized[..PREFIX], &oversized[HEADER..directory_end]);
+            oversized[PREFIX..HEADER].copy_from_slice(&digest);
+            assert_eq!(
+                decode(&oversized, 1).unwrap_err(),
+                "invalid native sub-block record"
+            );
         }
     }
 
