@@ -5,7 +5,7 @@ use std::{io::Write, path::Path};
 use super::{Dtype, MAX_BLOCK, block_sha256, open_regular, read_bounded, write_staged};
 use crate::fast_paths::{
     transpose_u16_le_rot1_planes, transpose_u16_le_to_be_plane_slices, untranspose_u16_le_into,
-    zstd_compress, zstd_compress_planes_flushed_bounded, zstd_decompress_into,
+    zstd_compress, zstd_compress_planes_flushed_bounded, zstd_decompress_into, zstd_frame_matches,
 };
 
 mod subblock;
@@ -104,12 +104,7 @@ fn compress_lanes(
 }
 
 fn decode_frame(encoded: &[u8], out: &mut [u8]) -> Result<(), String> {
-    if zstd::zstd_safe::find_frame_compressed_size(encoded) != Ok(encoded.len())
-        || zstd::zstd_safe::get_frame_content_size(encoded)
-            .ok()
-            .flatten()
-            != Some(out.len() as u64)
-    {
+    if !zstd_frame_matches(encoded, out.len()) {
         return Err("invalid native tensor Zstd frame".into());
     }
     let len = zstd_decompress_into(encoded, out).map_err(|err| err.to_string())?;
@@ -174,17 +169,23 @@ fn decode_lanes(
     out: &mut [u8],
 ) -> Result<(), String> {
     let len = out.len();
-    let (high, low) = match mode {
+    let (high, low): (&[u8], &[u8]) = match mode {
         1 if !body.is_empty() && body.len() < len => {
-            scratch.resize(len, 0);
-            decode_frame(body, scratch)?;
-            scratch.split_at(len / 2)
+            if scratch.len() < len {
+                scratch.resize(len, 0);
+            }
+            let lanes = &mut scratch[..len];
+            decode_frame(body, lanes)?;
+            lanes.split_at(len / 2)
         }
         2 if body.len() > len / 2 && body.len() < len => {
             let (low, compressed) = body.split_at(len / 2);
-            scratch.resize(len / 2, 0);
-            decode_frame(compressed, scratch)?;
-            (scratch.as_slice(), low)
+            if scratch.len() < len / 2 {
+                scratch.resize(len / 2, 0);
+            }
+            let high = &mut scratch[..len / 2];
+            decode_frame(compressed, high)?;
+            (high, low)
         }
         _ => return Err("invalid native tensor representation".into()),
     };

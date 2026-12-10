@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use super::{
     DIGEST, Dtype, EXPONENT, HEADER, INDEXED_MAGIC, INDEXED_RECORD, LENGTH_BITS, LENGTH_MASK,
     MAGIC, MAX_ENCODED, MAX_RECORDS, MIN_SUBBLOCK, PREFIX, RAW, RECORD, block_sha256,
-    decode_exponents, decode_lanes, directory_hash, hex_digest, subblock_bytes,
+    decode_exponents, decode_lanes, directory_hash, fields, hex_digest, subblock_bytes,
 };
 
 pub(super) struct Record {
@@ -29,13 +29,24 @@ impl Record {
         if header.indexed {
             self.verify_payload(encoded)?;
         }
-        match self.mode {
-            RAW => out.copy_from_slice(encoded),
-            EXPONENT => decode_exponents(encoded, header.dtype, out)?,
-            mode => decode_lanes(mode, encoded, header.dtype, scratch, out)?,
-        }
+        self.decode_payload(encoded, header.dtype, scratch, out)?;
         if !header.indexed {
             self.verify_legacy(header.dtype, out)?;
+        }
+        Ok(())
+    }
+
+    fn decode_payload(
+        &self,
+        encoded: &[u8],
+        dtype: Dtype,
+        scratch: &mut Vec<u8>,
+        out: &mut [u8],
+    ) -> Result<(), String> {
+        match self.mode {
+            RAW => out.copy_from_slice(encoded),
+            EXPONENT => decode_exponents(encoded, dtype, out)?,
+            mode => decode_lanes(mode, encoded, dtype, scratch, out)?,
         }
         Ok(())
     }
@@ -139,6 +150,7 @@ impl Index {
         let mut records = Vec::with_capacity(header.count);
         let mut raw_offset = 0;
         let subblock = subblock_bytes(header.len);
+        let (_, _, exponent_shift) = fields(header.dtype);
         for entry in directory.chunks_exact(width) {
             let mode = entry[0];
             let size = u16::from_le_bytes([entry[1], entry[2]]) as usize;
@@ -157,6 +169,8 @@ impl Index {
                 || raw_end > header.len
                 || !(1..=raw_len).contains(&size)
                 || (mode == RAW) != (size == raw_len)
+                || (mode == 2 && size <= raw_len / 2)
+                || (mode == EXPONENT && size < 2 + (raw_len / 2 * (exponent_shift + 3)).div_ceil(8))
                 || mode > EXPONENT
             {
                 return Err("invalid native sub-block record".into());
@@ -199,6 +213,29 @@ impl Index {
         mut raw: &mut [u8],
     ) -> Result<(), String> {
         let mut lanes = Vec::new();
+        #[cfg(all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon"
+        ))]
+        let records = if self.indexed && records.len() >= 2 {
+            let mut pairs = records.chunks_exact(2);
+            for pair in pairs.by_ref() {
+                let left = &packed[pair[0].offset..pair[0].offset + pair[0].len];
+                let right = &packed[pair[1].offset..pair[1].offset + pair[1].len];
+                if super::sha256_pair::hash_pair(left, right) != [pair[0].sha, pair[1].sha] {
+                    return Err("native sub-block payload digest mismatch".into());
+                }
+                for (record, encoded) in pair.iter().zip([left, right]) {
+                    let (out, remainder) = raw.split_at_mut(record.raw.len());
+                    record.decode_payload(encoded, self.dtype, &mut lanes, out)?;
+                    raw = remainder;
+                }
+            }
+            pairs.remainder()
+        } else {
+            records
+        };
         for record in records {
             let (out, remainder) = raw.split_at_mut(record.raw.len());
             record.decode_into(

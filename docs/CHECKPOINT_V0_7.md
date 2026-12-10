@@ -492,31 +492,36 @@ sub-block formats. Indexed artifacts and exports require v0.7.5 or later.
 
 #### v0.7.5 measurements
 
-The Apple M4 benchmark used 36 interleaved trials of the same Qwen and
-SmolLM2 data and a second held-out TinyLlama 1.1B Chat capture. The
-TinyLlama CPU export produced 44 artifacts and 1,622,016 bytes per dtype.
+The Apple M4 benchmark used 36 interleaved trials per dtype and capture.
+It compared v0.7.3 whole-block decoding, v0.7.4 sub-blocks, the original
+v0.7.5 indexed implementation and the reviewed indexed implementation
+with paired SHA-256 verification. The held-out TinyLlama 1.1B Chat CPU
+capture produced 44 artifacts and 1,622,016 bytes per dtype.
 [Pinned TinyLlama GGUF](https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/tree/52e7645ba7c309695bec7ac98f4f005b139cf465)
 
-| Capture | Full decode median, v0.7.3 / v0.7.4 / indexed, f16 ms | Full decode median, v0.7.3 / v0.7.4 / indexed, bf16 ms | 32-value reads, fewer bytes than v0.7.3, f16 / bf16 |
+| Capture | Median full decode, v0.7.3 / v0.7.4 / original indexed / reviewed indexed, f16 ms | Median full decode, same order, bf16 ms | 32-value reads, fewer bytes than v0.7.3, f16 / bf16 |
 | --- | ---: | ---: | ---: |
-| Qwen blocks | 5.90 / 6.68 / 6.24 | 6.32 / 7.75 / 6.93 | 45.6% / 45.6% |
-| Qwen tensors | 4.41 / 5.35 / 4.84 | 4.82 / 5.78 / 4.88 | 87.5% / 86.7% |
-| SmolLM2 tensors | 1.02 / 1.23 / 1.15 | 1.26 / 1.41 / 1.25 | 62.4% / 62.3% |
-| TinyLlama tensors | 1.27 / 1.58 / 1.46 | 1.41 / 1.75 / 1.55 | 77.0% / 76.6% |
+| Qwen blocks | 6.89 / 7.73 / 7.04 / 6.59 | 7.02 / 8.53 / 7.59 / 7.21 | 45.6% / 45.6% |
+| Qwen tensors | 5.03 / 6.12 / 5.43 / 4.77 | 5.25 / 6.27 / 5.22 / 4.77 | 87.5% / 86.7% |
+| SmolLM2 tensors | 1.18 / 1.40 / 1.30 / 1.20 | 1.39 / 1.55 / 1.39 / 1.27 | 62.4% / 62.3% |
+| TinyLlama tensors | 1.36 / 1.68 / 1.56 / 1.41 | 1.51 / 1.89 / 1.67 / 1.51 | 77.0% / 76.6% |
 
-Median single-worker full decodes of indexed artifacts took 6.6% to
-15.4% less time than v0.7.4 sub-block decoding. They still missed the
-3% parity target against v0.7.3 on several workloads both at one worker
-and with matched four-worker batches. Native decode with a four-worker
-budget reduced the Qwen tensor medians by roughly 30% on existing
-v0.7.4 artifacts versus one worker. Each 130,304-byte Qwen tensor
-used two workers under that budget.
+Median single-worker full decodes took 5.0% to 12.2% less time than the
+original indexed implementation and 14.6% to 23.9% less time than v0.7.4.
+Against v0.7.3, the largest single-worker slowdown was 3.1% (TinyLlama
+f16). At a matched four workers across independent artifacts, the
+largest slowdown was 6.7% (TinyLlama bf16). In the earlier v0.7.5
+measurement, a four-worker budget within individual artifacts reduced
+the Qwen tensor medians by roughly 30% on existing v0.7.4 artifacts
+versus one worker. Each 130,304-byte Qwen tensor used two workers under
+that budget.
 
-Cold narrow reads used the same request counts as v0.7.4, with 0.08%
-to 0.17% more bytes fetched for the larger record entries. All v0.7.4
-sub-block artifacts were byte-identical across the eight cases when
-encoded again with the compatible flag. These comparisons use local
-in-memory sources.
+Cold narrow reads used the same three requests per artifact as v0.7.4,
+with 0.08% to 0.17% more bytes fetched for the larger record entries.
+Storage size, range requests and fetched bytes were identical between
+the two indexed implementations. All full and narrow outputs were
+byte-exact. Compatible v0.7.4 sub-block encodings were byte-identical
+across all eight cases. These comparisons use local in-memory sources.
 
 In 24 interleaved trials of exporting all but 11 leading and 13 trailing
 values per tensor, compressed export took 32% to 68% less time than

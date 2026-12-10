@@ -200,6 +200,7 @@ name = "qatq"
 version = "0.7.4"
 dependencies = [
  "half",
+ "libc",
  "lz4_flex",
  "num-bigint",
  "serde",

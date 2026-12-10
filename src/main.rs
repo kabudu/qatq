@@ -17,6 +17,7 @@ const QATC_VERSION: u8 = 2;
 const QATC_HEADER_LEN: usize = 32;
 const QATC_CHUNK_LEN: usize = 4;
 const QATQ_EXACT_MODE_ID: u8 = 4;
+const MAX_SINGLE_ENCODED_BYTES: u64 = 2 * DEFAULT_MAX_QATC_CHUNK_BYTES as u64;
 const STREAM_IO_BUF_BYTES: usize = 256 * 1024;
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -209,42 +210,41 @@ fn decode_command(args: &[String]) -> Result<(), String> {
         print_usage();
         return Err("usage: qatq decode <input.qatq> <output.f32le>".to_string());
     }
-    if input_has_qatc_magic(&args[0])? {
-        return decode_qatc_file_to_f32le_atomic(&args[0], &args[1]);
+    let input_path = Path::new(&args[0]);
+    let output_path = Path::new(&args[1]);
+    let read_error = |error| format!("failed to read {}: {error}", input_path.display());
+    let mut file = fs::File::open(input_path).map_err(read_error)?;
+    let mut magic = [0; 4];
+    let qatc = match file.read_exact(&mut magic) {
+        Ok(()) => &magic == QATC_MAGIC,
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => false,
+        Err(error) => return Err(read_error(error)),
+    };
+    file.rewind().map_err(read_error)?;
+    if qatc {
+        let mut reader = BufReader::with_capacity(STREAM_IO_BUF_BYTES, file);
+        return write_atomic_with_capacity(output_path, STREAM_IO_BUF_BYTES, |writer| {
+            decode_qatc_reader_to_f32le(&mut reader, writer, input_path, output_path)
+        });
     }
-    let payload =
-        fs::read(&args[0]).map_err(|error| format!("failed to read {}: {error}", args[0]))?;
+    let size_error =
+        || format!("encoded tensor exceeds input byte limit of {MAX_SINGLE_ENCODED_BYTES}");
+    if file.metadata().map_err(read_error)?.len() > MAX_SINGLE_ENCODED_BYTES {
+        return Err(size_error());
+    }
+    let mut payload = Vec::new();
+    file.take(MAX_SINGLE_ENCODED_BYTES + 1)
+        .read_to_end(&mut payload)
+        .map_err(read_error)?;
+    if payload.len() as u64 > MAX_SINGLE_ENCODED_BYTES {
+        return Err(size_error());
+    }
     if is_native_typed_exact_payload(&payload) {
         let tensor = decode_qatq_exact_tensor_le(&payload).map_err(|error| error.to_string())?;
         return write_bytes_atomic(&args[1], &tensor.bytes_le);
     }
     let values = decode(&payload).map_err(|error| error.to_string())?;
     write_f32le_atomic(&args[1], &values)
-}
-
-fn input_has_qatc_magic(input_path: impl AsRef<Path>) -> Result<bool, String> {
-    let input_path = input_path.as_ref();
-    let mut file = fs::File::open(input_path)
-        .map_err(|error| format!("failed to read {}: {error}", input_path.display()))?;
-    let mut magic = [0_u8; 4];
-    let bytes_read = file
-        .read(&mut magic)
-        .map_err(|error| format!("failed to read {}: {error}", input_path.display()))?;
-    Ok(bytes_read == 4 && &magic == QATC_MAGIC)
-}
-
-fn decode_qatc_file_to_f32le_atomic(
-    input_path: impl AsRef<Path>,
-    output_path: impl AsRef<Path>,
-) -> Result<(), String> {
-    let input_path = input_path.as_ref();
-    let output_path = output_path.as_ref();
-    let file = fs::File::open(input_path)
-        .map_err(|error| format!("failed to read {}: {error}", input_path.display()))?;
-    let mut reader = BufReader::with_capacity(STREAM_IO_BUF_BYTES, file);
-    write_atomic_with_capacity(output_path, STREAM_IO_BUF_BYTES, |writer| {
-        decode_qatc_reader_to_f32le(&mut reader, writer, input_path, output_path)
-    })
 }
 
 fn decode_qatc_reader_to_f32le(
@@ -303,7 +303,7 @@ fn decode_qatc_reader_to_f32le(
         }
         if chunk.capacity() < chunk_len {
             chunk
-                .try_reserve_exact(chunk_len - chunk.capacity())
+                .try_reserve_exact(chunk_len - chunk.len())
                 .map_err(|_| "chunked container exceeds decode limit: allocation".to_string())?;
         }
         chunk.resize(chunk_len, 0);
@@ -1263,14 +1263,23 @@ fn write_atomic_with_capacity(
     write: impl FnOnce(&mut BufWriter<fs::File>) -> Result<(), String>,
 ) -> Result<(), String> {
     let temp_path = temp_output_path(path);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options
+        .open(&temp_path)
+        .map_err(|error| format!("failed to create {}: {error}", temp_path.display()))?;
     let result = (|| {
-        let file = fs::File::create(&temp_path)
-            .map_err(|error| format!("failed to create {}: {error}", temp_path.display()))?;
         let mut writer = BufWriter::with_capacity(buf_capacity, file);
         write(&mut writer)?;
         writer
             .flush()
             .map_err(|error| format!("failed to flush {}: {error}", temp_path.display()))?;
+        drop(writer);
         fs::rename(&temp_path, path).map_err(|error| {
             format!(
                 "failed to move {} to {}: {error}",
@@ -1361,4 +1370,24 @@ fn print_usage() {
         "  qatq fixture add --manifest <path> --name <name> --path <tensor.f32le> [--group <group>] [--shape <shape>] [--notes <notes>]"
     );
     eprintln!("  qatq fixture verify --manifest <path> [--output <audit.md>]");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_output_preserves_a_staging_file_it_did_not_create() {
+        let directory =
+            std::env::temp_dir().join(format!("qatq-stage-owner-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        let output = directory.join("result");
+        let staged = temp_output_path(&output);
+        fs::write(&staged, b"existing staged contents").unwrap();
+        let result = write_bytes_atomic(&output, b"new output");
+        assert!(result.is_err());
+        assert_eq!(fs::read(staged).unwrap(), b"existing staged contents");
+        assert!(!output.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
 }

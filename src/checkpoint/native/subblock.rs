@@ -5,6 +5,12 @@ use std::{borrow::Cow, ops::Range, thread};
 use sha2::{Digest, Sha256};
 
 mod index;
+#[cfg(all(
+    target_arch = "aarch64",
+    target_endian = "little",
+    target_feature = "neon"
+))]
+mod sha256_pair;
 use index::{Header, Index, IndexedWriter, Record};
 
 use super::{Dtype, MAX_BLOCK, block_sha256, compress_lanes, decode_lanes};

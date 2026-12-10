@@ -3,7 +3,9 @@ use std::{
     process::{Command, Stdio},
 };
 
-use qatq::{MAX_VALUES_PER_PAYLOAD, QatqExactStrategy, qatq_exact_strategy};
+use qatq::{
+    DEFAULT_MAX_QATC_CHUNK_BYTES, MAX_VALUES_PER_PAYLOAD, QatqExactStrategy, qatq_exact_strategy,
+};
 
 #[test]
 fn cli_encodes_and_decodes_turboquant_q4_with_seed() {
@@ -471,6 +473,32 @@ fn cli_oversized_single_payload_encode_fails_before_overwriting_output() {
 
     let _ = fs::remove_file(input);
     let _ = fs::remove_file(encoded);
+}
+
+#[test]
+fn cli_oversized_single_payload_decode_preserves_output() {
+    let dir = std::env::temp_dir();
+    let stem = format!("qatq-cli-oversized-decode-{}", std::process::id());
+    let input = dir.join(format!("{stem}.qatq"));
+    let output = dir.join(format!("{stem}.f32le"));
+    fs::File::create(&input)
+        .expect("create sparse input")
+        .set_len(2 * DEFAULT_MAX_QATC_CHUNK_BYTES as u64 + 1)
+        .expect("size sparse input");
+    fs::write(&output, b"existing output").expect("write sentinel");
+
+    let result = Command::new(env!("CARGO_BIN_EXE_qatq"))
+        .arg("decode")
+        .arg(&input)
+        .arg(&output)
+        .output()
+        .expect("run decode");
+
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("exceeds input byte limit"));
+    assert_eq!(fs::read(&output).unwrap(), b"existing output");
+    fs::remove_file(input).unwrap();
+    fs::remove_file(output).unwrap();
 }
 
 #[test]

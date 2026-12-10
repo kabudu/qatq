@@ -1273,9 +1273,12 @@ fn count_external_fixtures(benchmarked: &[BenchmarkedDataset]) -> usize {
 
 fn write_text_atomic(path: &Path, text: &str) -> Result<(), String> {
     let temp_path = temp_output_path(path);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    let file = options
+        .open(&temp_path)
+        .map_err(|error| format!("failed to create {}: {error}", temp_path.display()))?;
     let result = (|| {
-        let file = fs::File::create(&temp_path)
-            .map_err(|error| format!("failed to create {}: {error}", temp_path.display()))?;
         let mut writer = BufWriter::new(file);
         writer
             .write_all(text.as_bytes())
@@ -1283,6 +1286,7 @@ fn write_text_atomic(path: &Path, text: &str) -> Result<(), String> {
         writer
             .flush()
             .map_err(|error| format!("failed to flush {}: {error}", temp_path.display()))?;
+        drop(writer);
         fs::rename(&temp_path, path).map_err(|error| {
             format!(
                 "failed to move {} to {}: {error}",
