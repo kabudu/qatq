@@ -184,14 +184,16 @@ jobs:
       - name: Install pinned dist on Unix
         if: runner.os != 'Windows'
         shell: bash
+        env:
+          RELEASE_RUNNER_OS: ${{ runner.os }}
         run: |
           installer="$RUNNER_TEMP/cargo-dist-installer.sh"
           curl --proto '=https' --tlsv1.2 -LfSs https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh -o "$installer"
           expected=b657cf8c04a8b7bc28f39d220f7e6dd11bbd2bdb072c552262bd9ccf597261b5
-          if command -v sha256sum > /dev/null 2>&1; then
-            echo "$expected  $installer" | sha256sum -c
-          else
+          if [[ "$RELEASE_RUNNER_OS" == macOS ]]; then
             echo "$expected  $installer" | shasum -a 256 -c
+          else
+            echo "$expected  $installer" | sha256sum -c
           fi
           sh "$installer"
       - name: Install pinned dist on Windows
