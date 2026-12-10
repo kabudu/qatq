@@ -4,6 +4,8 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+## 0.7.5 - 2026-12-10
+
 ### Added
 
 - Add bounded native sub-block decoding with `--jobs` and an indexed native format for authenticated compressed slice export. Existing native encoders keep their original wire formats.
