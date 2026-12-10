@@ -8,6 +8,10 @@ All notable changes to QATQ are recorded here.
 
 - Add experimental adaptive lossless sub-block encoding for standalone native f16 and bf16 artifacts, with batched, SHA-256-pinned value-range reads. See the [usage guide and benchmarks](docs/CHECKPOINT_V0_7.md#experimental-adaptive-native-sub-blocks).
 
+### Security
+
+- Require Zstd 0.14.3 or later to keep downstream dependency resolution on the patched side of [RUSTSEC-2026-0391](https://rustsec.org/advisories/RUSTSEC-2026-0391.html).
+
 ## 0.7.3 - 2026-12-09
 
 ### Added
