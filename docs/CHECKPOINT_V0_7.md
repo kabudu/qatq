@@ -385,6 +385,12 @@ with an immutable source implementing `qatq::checkpoint::archive::RangeRead`
 and the exact encoded length in bytes. Reuse an opened reader to avoid
 fetching the directory again for each selection.
 
+The reader fetches adjacent selected payloads together in batches of
+up to 64 KiB, without reading unselected sub-blocks. If a combined request
+fails, it retries those sub-blocks individually and uses precise reads for
+the remaining batches in that selection. Every selected sub-block still
+has to pass verification before the reader returns any bytes.
+
 This is a standalone native format. Native decode accepts both formats
 in v0.7.4, and v0.7.3 reads only the original format. Native encoding
 without `--sub-blocks` still produces the original format. Checkpoint
@@ -392,8 +398,8 @@ pack, restore and archive formats retain their existing paths.
 
 #### Comparison with v0.7.3
 
-The Apple M4 benchmark compared the v0.7.3 native codec with the opt-in
-sub-block codec. It used the same 768 typed blocks per dtype from
+The initial Apple M4 benchmark compared the v0.7.3 native codec with the
+opt-in sub-block codec. It used the same 768 typed blocks per dtype from
 Qwen2.5-0.5B-Instruct, then grouped those exact bytes into 48 per-tensor
 artifacts. The held-out run used 60 per-tensor artifacts per dtype captured
 with the llama.cpp CPU exporter from a pinned Q4_K_M conversion of
@@ -418,9 +424,31 @@ Median encoding took 21% to 81% longer. Complete artifacts ranged
 from 0.7% smaller to 6.5% larger, and full decodes took 12% to 26%
 longer. Those results miss the promotion target of a 3% improvement in
 complete size or 15% faster full decodes without a material regression
-in the other measure. Sub-blocks remain opt-in. A cold reader makes two
-metadata reads and one read per intersecting sub-block, so object-store
-latency depends on request costs and reuse.
+in the other measure. Sub-blocks remain opt-in.
+
+#### Payload read batching
+
+Reading the whole value range through an open reader reduced payload
+requests without changing bytes fetched. Both dtypes showed the same
+request counts.
+
+| Capture | Payload reads per artifact, before to batched | Reduction |
+| --- | ---: | ---: |
+| Qwen blocks | 2 to 1 | 50% |
+| Qwen tensors | 8 to 2 | 75% |
+| SmolLM2 tensors | 3 to 1 | 67% |
+
+A cold reader also makes two metadata reads. These counts were measured
+with an instrumented in-memory source. Object-store latency depends on
+request costs and reuse.
+
+The follow-up benchmark used the same captures and 36 interleaved
+trials per case. Reusing decode scratch and writing directly into the
+result reduced median full decode time by 0.6% to 4.0% compared with
+the initial sub-block implementation. Median encode time changed by
+0.5% to 1.3%, and median single-sub-block read timings were within 4%.
+The original and revised sub-block artifacts were byte-identical across
+all six cases. Full decode remains 10% to 22% slower than v0.7.3.
 
 ## Parallel packing and restore
 

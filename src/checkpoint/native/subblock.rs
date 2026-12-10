@@ -12,6 +12,7 @@ use crate::{
 
 pub(super) const MAGIC: &[u8; 8] = b"QATQNS16";
 const MIN_SUBBLOCK: usize = 4096;
+const MAX_PAYLOAD_READ: usize = 64 * 1024;
 
 const PREFIX: usize = 8 + 1 + 4;
 const DIGEST: usize = 32;
@@ -37,21 +38,26 @@ struct Record {
 }
 
 impl Record {
-    fn decode<'a>(
+    fn decode_into(
         &self,
-        encoded: &'a [u8],
-        expected: usize,
+        encoded: &[u8],
         dtype: Dtype,
-    ) -> Result<Cow<'a, [u8]>, String> {
-        let raw = match self.mode {
-            RAW => Cow::Borrowed(encoded),
-            EXPONENT => Cow::Owned(decode_exponents(encoded, expected, dtype)?),
-            mode => Cow::Owned(decode_lanes(mode, encoded, expected, dtype)?),
-        };
-        if block_sha256(dtype, &raw) != self.sha {
+        scratch: &mut Vec<u8>,
+        out: &mut [u8],
+    ) -> Result<(), String> {
+        match self.mode {
+            RAW => out.copy_from_slice(encoded),
+            EXPONENT => decode_exponents(encoded, dtype, out)?,
+            mode => decode_lanes(mode, encoded, dtype, scratch, out)?,
+        }
+        self.verify(dtype, out)
+    }
+
+    fn verify(&self, dtype: Dtype, raw: &[u8]) -> Result<(), String> {
+        if block_sha256(dtype, raw) != self.sha {
             return Err("native sub-block digest mismatch".into());
         }
-        Ok(raw)
+        Ok(())
     }
 }
 
@@ -73,8 +79,9 @@ pub fn encode_subblocks(raw: &[u8], dtype: TensorDType) -> Result<(Vec<u8>, Stri
     let mut packed = Vec::with_capacity(HEADER + directory_len + raw.len());
     packed.resize(HEADER + directory_len, 0);
     packed[..PREFIX].copy_from_slice(&prefix);
+    let mut lanes = Vec::new();
     for (i, chunk) in raw.chunks(subblock).enumerate() {
-        let (mode, encoded) = encode_chunk(chunk, dtype)?;
+        let (mode, encoded) = encode_chunk(chunk, dtype, &mut lanes)?;
         let record = HEADER + i * RECORD;
         packed[record] = mode;
         packed[record + 1..record + 3].copy_from_slice(&(encoded.len() as u16).to_le_bytes());
@@ -190,17 +197,54 @@ impl<R: RangeRead> SubblockReader<R> {
         let end = values.end * 2;
         let subblock = subblock_bytes(self.len);
         let mut output = Vec::with_capacity(end - first);
-        let mut encoded = Vec::with_capacity(subblock);
-        for i in first / subblock..=(end - 1) / subblock {
-            let record = &self.records[i];
-            encoded.resize(record.len, 0);
-            self.source
-                .read_exact_at(record.offset, &mut encoded)
-                .map_err(|err| err.to_string())?;
-            let base = i * subblock;
-            let expected = (self.len - base).min(subblock);
-            let raw = record.decode(&encoded, expected, self.dtype)?;
-            output.extend_from_slice(&raw[first.saturating_sub(base)..(end - base).min(expected)]);
+        let mut encoded = Vec::new();
+        let mut lanes = Vec::new();
+        let mut decoded = Vec::new();
+        let first_index = first / subblock;
+        let subblocks_per_read = MAX_PAYLOAD_READ / subblock;
+        let selected = &self.records[first_index..=(end - 1) / subblock];
+        let mut combine = true;
+        for (batch, records) in selected.chunks(subblocks_per_read).enumerate() {
+            // Consecutive directory records have adjacent payloads. Cap the
+            // scratch space by the maximum raw size of the batch.
+            let offset = records[0].offset;
+            let last = &records[records.len() - 1];
+            encoded.resize((last.offset - offset) as usize + last.len, 0);
+            if records.len() == 1 {
+                self.source
+                    .read_exact_at(offset, &mut encoded)
+                    .map_err(|err| err.to_string())?;
+            } else if !combine || self.source.read_exact_at(offset, &mut encoded).is_err() {
+                // Some sources only accept smaller ranges. Retry precisely,
+                // and avoid additional failed combinations in this selection.
+                combine = false;
+                let mut remaining = encoded.as_mut_slice();
+                for record in records {
+                    let (payload, rest) = remaining.split_at_mut(record.len);
+                    self.source
+                        .read_exact_at(record.offset, payload)
+                        .map_err(|err| err.to_string())?;
+                    remaining = rest;
+                }
+            }
+            let batch_index = first_index + batch * subblocks_per_read;
+            for (i, record) in records.iter().enumerate() {
+                let start = (record.offset - offset) as usize;
+                let payload = &encoded[start..start + record.len];
+                let base = (batch_index + i) * subblock;
+                let expected = (self.len - base).min(subblock);
+                let raw = if record.mode == RAW {
+                    record.verify(self.dtype, payload)?;
+                    payload
+                } else {
+                    decoded.resize(expected, 0);
+                    record.decode_into(payload, self.dtype, &mut lanes, &mut decoded)?;
+                    &decoded
+                };
+                output.extend_from_slice(
+                    &raw[first.saturating_sub(base)..(end - base).min(expected)],
+                );
+            }
         }
         Ok(output)
     }
@@ -210,12 +254,12 @@ pub(super) fn decode(packed: &[u8]) -> Result<(TensorDType, Vec<u8>), String> {
     // An in-memory artifact still verifies its embedded directory digest.
     let reader = SubblockReader::open_inner(Slice(packed), packed.len() as u64, None)?;
     let subblock = subblock_bytes(reader.len);
-    let mut raw = Vec::with_capacity(reader.len);
-    for (i, record) in reader.records.iter().enumerate() {
+    let mut raw = vec![0; reader.len];
+    let mut lanes = Vec::new();
+    for (out, record) in raw.chunks_mut(subblock).zip(&reader.records) {
         let start = record.offset as usize;
         let encoded = &packed[start..start + record.len];
-        let expected = (reader.len - i * subblock).min(subblock);
-        raw.extend_from_slice(&record.decode(encoded, expected, reader.dtype)?);
+        record.decode_into(encoded, reader.dtype, &mut lanes, out)?;
     }
     Ok((
         reader.dtype.tensor().expect("native dtype was validated"),
@@ -236,18 +280,24 @@ impl RangeRead for Slice<'_> {
     }
 }
 
-fn encode_chunk(raw: &[u8], dtype: Dtype) -> Result<(u8, Vec<u8>), String> {
+fn encode_chunk<'a>(
+    raw: &'a [u8],
+    dtype: Dtype,
+    lanes: &mut Vec<u8>,
+) -> Result<(u8, Cow<'a, [u8]>), String> {
     if raw.len() < 128 {
-        return Ok((RAW, raw.to_vec()));
+        return Ok((RAW, Cow::Borrowed(raw)));
     }
-    let baseline = compress_lanes(raw, dtype)?;
+    let baseline = compress_lanes(raw, dtype, lanes)?;
     let limit = baseline
         .as_ref()
         .map_or(raw.len(), |(_, bytes)| bytes.len());
     if let Some(plan) = Exponents::choose(raw, dtype, limit) {
-        return Ok((EXPONENT, plan.encode(raw, dtype)));
+        return Ok((EXPONENT, Cow::Owned(plan.encode(raw, dtype))));
     }
-    Ok(baseline.unwrap_or_else(|| (RAW, raw.to_vec())))
+    Ok(baseline.map_or((RAW, Cow::Borrowed(raw)), |(mode, body)| {
+        (mode, Cow::Owned(body))
+    }))
 }
 
 // A local exponent interval uses short codes. The all-ones code escapes to
@@ -350,7 +400,7 @@ fn fields(dtype: Dtype) -> (u16, u16, usize) {
     }
 }
 
-fn decode_exponents(encoded: &[u8], len: usize, dtype: Dtype) -> Result<Vec<u8>, String> {
+fn decode_exponents(encoded: &[u8], dtype: Dtype, out: &mut [u8]) -> Result<(), String> {
     let invalid = || "invalid native sub-block exponent stream".to_owned();
     let (&first, body) = encoded.split_first().ok_or_else(invalid)?;
     let (&width, data) = body.split_first().ok_or_else(invalid)?;
@@ -364,13 +414,12 @@ fn decode_exponents(encoded: &[u8], len: usize, dtype: Dtype) -> Result<Vec<u8>,
     }
     let residual = shift + 1;
     let packed_width = width as usize + residual;
-    let packed_len = (len / 2 * packed_width).div_ceil(8);
+    let packed_len = (out.len() / 2 * packed_width).div_ceil(8);
     let (packed, mut exceptions) = data.split_at_checked(packed_len).ok_or_else(invalid)?;
     let mut packed = packed.iter();
     let mut bits = 0u32;
     let mut used = 0usize;
-    let mut out = Vec::with_capacity(len);
-    for _ in 0..len / 2 {
+    for bytes in out.chunks_exact_mut(2) {
         while used < packed_width {
             bits |= u32::from(*packed.next().ok_or_else(invalid)?) << used;
             used += 8;
@@ -392,12 +441,12 @@ fn decode_exponents(encoded: &[u8], len: usize, dtype: Dtype) -> Result<Vec<u8>,
         };
         let sign = (word >> shift) & 1;
         let raw = (sign << 15) | (exponent << shift) | (word & frac_mask);
-        out.extend_from_slice(&raw.to_le_bytes());
+        bytes.copy_from_slice(&raw.to_le_bytes());
     }
     if !exceptions.is_empty() || bits != 0 {
         return Err(invalid());
     }
-    Ok(out)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -420,11 +469,13 @@ mod tests {
                 .collect();
             let plan = Exponents::choose(&raw, dtype, raw.len()).unwrap();
             let packed = plan.encode(&raw, dtype);
-            assert_eq!(decode_exponents(&packed, raw.len(), dtype).unwrap(), raw);
-            assert!(decode_exponents(&packed[..packed.len() - 1], raw.len(), dtype).is_err());
+            let mut out = vec![0; raw.len()];
+            decode_exponents(&packed, dtype, &mut out).unwrap();
+            assert_eq!(out, raw);
+            assert!(decode_exponents(&packed[..packed.len() - 1], dtype, &mut out).is_err());
             let mut trailing = packed;
             trailing.push(0);
-            assert!(decode_exponents(&trailing, raw.len(), dtype).is_err());
+            assert!(decode_exponents(&trailing, dtype, &mut out).is_err());
         }
     }
 

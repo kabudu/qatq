@@ -1269,6 +1269,21 @@ fn native_codec_preserves_every_bit_pattern_and_rejects_invalid_payloads() {
 fn native_subblocks_verify_partial_reads_and_publish_atomically() {
     use qatq::checkpoint::native::SubblockReader;
 
+    struct RejectCombined {
+        source: TraceRead,
+        rejected: std::ops::Range<usize>,
+    }
+
+    impl qatq::checkpoint::archive::RangeRead for RejectCombined {
+        fn read_exact_at(&mut self, offset: u64, dest: &mut [u8]) -> std::io::Result<()> {
+            self.source.read_exact_at(offset, dest)?;
+            if offset as usize == self.rejected.start && dest.len() == self.rejected.len() {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            Ok(())
+        }
+    }
+
     let f = Fixture::new();
     let all: Vec<_> = (0..=u16::MAX).flat_map(u16::to_le_bytes).collect();
     for kind in ["f16", "bf16"] {
@@ -1297,8 +1312,30 @@ fn native_subblocks_verify_partial_reads_and_publish_atomically() {
         )
         .unwrap();
         assert_eq!(reader.read_values(8190..8194).unwrap(), all[16380..16388]);
-        assert_eq!(trace.borrow().len(), 4); // header, directory, two payloads
+        assert_eq!(trace.borrow().len(), 3); // header, directory, one combined payload
         assert!(reader.read_values(65535..65537).is_err());
+        trace.borrow_mut().clear();
+        assert_eq!(reader.read_values(0..65536).unwrap(), all);
+        let reads = trace.borrow();
+        assert_eq!(reads.len(), 2); // two batches of 64 KiB raw data
+        assert_eq!(reads[0].end, reads[1].start);
+        assert_eq!(reads[1].end, encoded.len());
+        assert!(reads.iter().all(|range| range.len() <= 64 * 1024));
+        let retry_trace = Default::default();
+        let mut retry = SubblockReader::open(
+            RejectCombined {
+                source: TraceRead {
+                    bytes: encoded.clone(),
+                    reads: std::rc::Rc::clone(&retry_trace),
+                },
+                rejected: reads[0].clone(),
+            },
+            encoded.len() as u64,
+            root.trim(),
+        )
+        .unwrap();
+        assert_eq!(retry.read_values(0..65536).unwrap(), all);
+        assert_eq!(retry_trace.borrow().len(), 11); // metadata, failed batch, 8 precise reads
 
         let mut bad_directory = encoded.clone();
         bad_directory[47] ^= 1;

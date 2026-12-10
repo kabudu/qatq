@@ -206,6 +206,7 @@ See the [recovery guide](CHECKPOINT_V0_7.md#recovery-reports-and-spread-parity).
 - [x] Add opt-in native encoding and authenticated value-range reads while preserving the legacy native encoder and its wire format.
 - [x] Verify exact f16 and bf16 restores, including all 65,536 bit patterns, and atomic failure under corruption.
 - [x] Compare with v0.7.3 on the original Qwen captures and independently captured SmolLM2 tensors.
+- [x] Reuse codec buffers and combine adjacent verified range reads, with precise fallback on errors. Compare performance and encoded bytes with the initial implementation.
 - [x] Document CLI and Rust usage, format compatibility and measured trade-offs in the [native sub-block guide](CHECKPOINT_V0_7.md#experimental-adaptive-native-sub-blocks).
 
 ## Parallel checkpoint blocks

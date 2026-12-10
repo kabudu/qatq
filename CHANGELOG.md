@@ -6,7 +6,7 @@ All notable changes to QATQ are recorded here.
 
 ### Added
 
-- Add experimental adaptive lossless sub-block encoding for standalone native f16 and bf16 artifacts, with SHA-256-pinned value-range reads. See the [usage guide and benchmarks](docs/CHECKPOINT_V0_7.md#experimental-adaptive-native-sub-blocks).
+- Add experimental adaptive lossless sub-block encoding for standalone native f16 and bf16 artifacts, with batched, SHA-256-pinned value-range reads. See the [usage guide and benchmarks](docs/CHECKPOINT_V0_7.md#experimental-adaptive-native-sub-blocks).
 
 ## 0.7.3 - 2026-12-09
 
