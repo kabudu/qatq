@@ -186,8 +186,8 @@ The [v0.7 checkpoint guide](docs/CHECKPOINT_V0_7.md) has examples for
 [receiver-aware plans](docs/CHECKPOINT_V0_7.md#receiver-aware-plans),
 [authenticated ranges and parity repair](docs/CHECKPOINT_V0_7.md#authenticated-range-reads-and-repair),
 [recovery reports](docs/CHECKPOINT_V0_7.md#recovery-reports-and-spread-parity),
-[reversible layout maps](docs/CHECKPOINT_V0_7.md#reversible-layout-maps), and the
-[experimental native codec](docs/CHECKPOINT_V0_7.md#native-tensor-block-codec).
+[reversible layout maps](docs/CHECKPOINT_V0_7.md#reversible-layout-maps), and
+[experimental native sub-block compression](docs/CHECKPOINT_V0_7.md#experimental-adaptive-native-sub-blocks).
 
 Detailed fixture, benchmark, release, and integration commands live in the
 linked documentation rather than on this front page.

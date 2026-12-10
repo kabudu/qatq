@@ -149,6 +149,13 @@ pub fn zstd_decompress(bytes: &[u8], capacity: usize) -> Result<Vec<u8>, std::io
         .unwrap_or_else(|_| zstd::bulk::decompress(bytes, capacity))
 }
 
+#[cfg(feature = "checkpoint")]
+pub(crate) fn zstd_decompress_into(bytes: &[u8], out: &mut [u8]) -> std::io::Result<usize> {
+    ZSTD_DECOMPRESSOR
+        .try_with(|cell| cell.borrow_mut().decompress_to_buffer(bytes, out))
+        .unwrap_or_else(|_| zstd::bulk::Decompressor::new()?.decompress_to_buffer(bytes, out))
+}
+
 #[inline]
 pub fn fnv1a_update_byte(hash: u64, byte: u8) -> u64 {
     (hash ^ (byte as u64)).wrapping_mul(FNV_PRIME)
@@ -418,9 +425,15 @@ pub fn untranspose_be_planes_to_u16_le_and_checksum(
 /// Repack equal-length byte planes into little-endian 16-bit words.
 #[inline]
 pub fn untranspose_be_planes_to_u16_le(p0: &[u8], p1: &[u8], rot1: bool) -> Vec<u8> {
+    let mut out = vec![0_u8; p0.len() * 2];
+    untranspose_u16_le_into(p0, p1, rot1, &mut out);
+    out
+}
+
+pub(crate) fn untranspose_u16_le_into(p0: &[u8], p1: &[u8], rot1: bool, out: &mut [u8]) {
     let n = p0.len();
     assert_eq!(p1.len(), n);
-    let mut out = vec![0_u8; n * 2];
+    assert_eq!(out.len(), n * 2);
     let mut i = 0_usize;
 
     #[cfg(target_arch = "aarch64")]
@@ -459,8 +472,6 @@ pub fn untranspose_be_planes_to_u16_le(p0: &[u8], p1: &[u8], rot1: bool) -> Vec<
         }
         i += 1;
     }
-
-    out
 }
 
 /// Applies `rotate_left(1)` to the high 16 bits `[p0, p1]` of a 4-plane f32 layout.
