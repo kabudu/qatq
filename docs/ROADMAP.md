@@ -209,6 +209,14 @@ See the [recovery guide](CHECKPOINT_V0_7.md#recovery-reports-and-spread-parity).
 - [x] Reuse codec buffers and combine adjacent verified range reads, with precise fallback on errors. Compare performance and encoded bytes with the initial implementation.
 - [x] Document CLI and Rust usage, format compatibility and measured trade-offs in the [native sub-block guide](CHECKPOINT_V0_7.md#experimental-adaptive-native-sub-blocks).
 
+## QATQ 0.7.5 - Verified compressed slices and bounded native restore
+
+- [x] Keep both v0.7.4 native wire formats compatible and add bounded, verified full decode.
+- [x] Add opt-in encoding with authenticated compressed payloads and standalone slice export.
+- [x] Test aligned and unaligned exports, nested exports, corruption and atomic failure.
+- [x] Benchmark the shared exponent codebook prototype on Qwen and two held-out models.
+- [x] Document measured restore and narrow-read trade-offs in the [native slice guide](CHECKPOINT_V0_7.md#verified-compressed-slices).
+
 ## Parallel checkpoint blocks
 
 - [x] Add opt-in bounded workers to independent packing and verified restore.

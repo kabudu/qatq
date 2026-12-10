@@ -450,6 +450,82 @@ the initial sub-block implementation. Median encode time changed by
 The original and revised sub-block artifacts were byte-identical across
 all six cases. Full decode remains 10% to 22% slower than v0.7.3.
 
+### Verified compressed slices
+
+QATQ v0.7.5 can publish a standalone compressed artifact for a selected
+native tensor range. Encode with the indexed format when you plan to export
+slices from the same artifact.
+
+```sh
+root=$(qatq checkpoint native encode bf16 tensor.bf16le tensor.qatqni --indexed-sub-blocks)
+slice_root=$(qatq checkpoint native export tensor.qatqni "$root" 17 16384 slice.qatqni)
+qatq checkpoint native decode slice.qatqni slice.bf16le --jobs 4
+qatq checkpoint native range slice.qatqni "$slice_root" 0 64 first64.bf16le
+```
+
+Offsets count 16-bit values and the end is exclusive. In the exported
+artifact, value zero is the first selected value. When the source is indexed,
+export authenticates the compressed bytes of wholly selected sub-blocks
+against the pinned directory and copies those bytes as they are. It decodes
+and re-encodes partial boundary sub-blocks. Export from a v0.7.4 sub-block
+artifact verifies selected sub-blocks by decoding them before reuse. The
+source pin must come from trusted metadata for a correctly encoded artifact.
+A failed export writes no partial file and preserves an existing destination.
+
+Rust callers can use `encode_indexed_subblocks` and
+`SubblockReader::export_values` in `qatq::checkpoint::native`. Keep the
+returned directory SHA-256 with the exported artifact. `decode_block_with_jobs`
+accepts a budget of one through 16 workers. Only large independent sub-block
+artifacts use multiple workers. The CLI and Rust decoder wait for every
+selected worker's verification before publishing or returning results.
+
+The indexed format adds a new magic, `QATQNI16`, while keeping the
+v0.7.4 default and `--sub-blocks` encoders byte-compatible. The indexed
+format uses the same 45-byte header size, with the raw byte length in the
+low 21 bits and the record count in the high 11 bits of its length field.
+Each 37-byte record holds the mode, 16-bit encoded and raw lengths and
+SHA-256 of its encoded payload. The SHA-256 directory root binds the
+magic, dtype, lengths, order, modes and record digests. A correctly pinned
+directory permits validation before a compressed payload is reused.
+There are at most 256 records and 1 MiB of raw data. v0.7.5 reads both
+sub-block formats. Indexed artifacts and exports require v0.7.5 or later.
+
+#### v0.7.5 measurements
+
+The Apple M4 benchmark used 36 interleaved trials of the same Qwen and
+SmolLM2 data and a second held-out TinyLlama 1.1B Chat capture. The
+TinyLlama CPU export produced 44 artifacts and 1,622,016 bytes per dtype.
+[Pinned TinyLlama GGUF](https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/tree/52e7645ba7c309695bec7ac98f4f005b139cf465)
+
+| Capture | Full decode median, v0.7.3 / v0.7.4 / indexed, f16 ms | Full decode median, v0.7.3 / v0.7.4 / indexed, bf16 ms | 32-value reads, fewer bytes than v0.7.3, f16 / bf16 |
+| --- | ---: | ---: | ---: |
+| Qwen blocks | 5.90 / 6.68 / 6.24 | 6.32 / 7.75 / 6.93 | 45.6% / 45.6% |
+| Qwen tensors | 4.41 / 5.35 / 4.84 | 4.82 / 5.78 / 4.88 | 87.5% / 86.7% |
+| SmolLM2 tensors | 1.02 / 1.23 / 1.15 | 1.26 / 1.41 / 1.25 | 62.4% / 62.3% |
+| TinyLlama tensors | 1.27 / 1.58 / 1.46 | 1.41 / 1.75 / 1.55 | 77.0% / 76.6% |
+
+Median single-worker full decodes of indexed artifacts took 6.6% to
+15.4% less time than v0.7.4 sub-block decoding. They still missed the
+3% parity target against v0.7.3 on several workloads both at one worker
+and with matched four-worker batches. Native decode with a four-worker
+budget reduced the Qwen tensor medians by roughly 30% on existing
+v0.7.4 artifacts versus one worker. Each 130,304-byte Qwen tensor
+used two workers under that budget.
+
+Cold narrow reads used the same request counts as v0.7.4, with 0.08%
+to 0.17% more bytes fetched for the larger record entries. All v0.7.4
+sub-block artifacts were byte-identical across the eight cases when
+encoded again with the compatible flag. These comparisons use local
+in-memory sources.
+
+In 24 interleaved trials of exporting all but 11 leading and 13 trailing
+values per tensor, compressed export took 32% to 68% less time than
+decoding and re-encoding the same range. It decoded only the selected
+boundary sub-blocks and produced exact bytes after restore. An
+experimental shared exponent codebook won the size selection on only
+15 sub-blocks across all eight cases and missed the restore gate. The
+indexed format uses the established independent coding modes.
+
 ## Parallel packing and restore
 
 For a local checkpoint store, add `--jobs` after the output path to process

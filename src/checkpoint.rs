@@ -112,9 +112,10 @@ fn deserialize_base<'de, D: serde::Deserializer<'de>>(
 const HELP: &str = "\
 qatq checkpoint archive --help
 qatq checkpoint layout <normalize|denormalize> <layout.json> <map.json> <input> <output>
-qatq checkpoint native encode <f16|bf16> <input> <output> [--sub-blocks]
-qatq checkpoint native decode <input> <output>
+qatq checkpoint native encode <f16|bf16> <input> <output> [--sub-blocks|--indexed-sub-blocks]
+qatq checkpoint native decode <input> <output> [--jobs <1-16>]
 qatq checkpoint native range <input> <root-sha256> <first-value> <end-value> <output>
+qatq checkpoint native export <input> <root-sha256> <first-value> <end-value> <output>
 qatq checkpoint pack <layout.json> <input> <store> <manifest.json> [--jobs <1-16>]
 qatq checkpoint pack-delta <layout.json> <input> <store> <manifest.json> <base-manifest.json> <base-sha256>
 qatq checkpoint plan-adaptive <manifest> <sha> <identity> <source-store> <receiver-store> <new-store> <output-manifest> <request-cost-bytes> <delta-cost-bytes> [<v1-base-manifest> <sha> ...]

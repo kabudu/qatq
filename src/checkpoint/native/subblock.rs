@@ -1,8 +1,11 @@
 //! Independently verified slices of an opt-in native tensor block.
 
-use std::{borrow::Cow, io, ops::Range};
+use std::{borrow::Cow, ops::Range, thread};
 
 use sha2::{Digest, Sha256};
+
+mod index;
+use index::{Header, Index, IndexedWriter, Record};
 
 use super::{Dtype, MAX_BLOCK, block_sha256, compress_lanes, decode_lanes};
 use crate::{
@@ -11,6 +14,8 @@ use crate::{
 };
 
 pub(super) const MAGIC: &[u8; 8] = b"QATQNS16";
+pub(super) const INDEXED_MAGIC: &[u8; 8] = b"QATQNI16";
+const MIN_PARALLEL_BYTES: usize = 96 * 1024;
 const MIN_SUBBLOCK: usize = 4096;
 const MAX_PAYLOAD_READ: usize = 64 * 1024;
 
@@ -18,7 +23,11 @@ const PREFIX: usize = 8 + 1 + 4;
 const DIGEST: usize = 32;
 const HEADER: usize = PREFIX + DIGEST;
 const RECORD: usize = 1 + 2 + DIGEST;
-pub(super) const MAX_ENCODED: usize = MAX_BLOCK + HEADER + RECORD * (MAX_BLOCK / MIN_SUBBLOCK);
+const INDEXED_RECORD: usize = RECORD + 2;
+const MAX_RECORDS: usize = MAX_BLOCK / MIN_SUBBLOCK;
+const LENGTH_BITS: u32 = 21;
+const LENGTH_MASK: u32 = (1 << LENGTH_BITS) - 1;
+pub(super) const MAX_ENCODED: usize = MAX_BLOCK + HEADER + INDEXED_RECORD * MAX_RECORDS;
 const RAW: u8 = 0;
 const EXPONENT: u8 = 3;
 
@@ -27,37 +36,6 @@ fn subblock_bytes(len: usize) -> usize {
         ..=16_384 => MIN_SUBBLOCK,
         16_385..=65_536 => 2 * MIN_SUBBLOCK,
         _ => 4 * MIN_SUBBLOCK,
-    }
-}
-
-struct Record {
-    mode: u8,
-    offset: u64,
-    len: usize,
-    sha: [u8; DIGEST],
-}
-
-impl Record {
-    fn decode_into(
-        &self,
-        encoded: &[u8],
-        dtype: Dtype,
-        scratch: &mut Vec<u8>,
-        out: &mut [u8],
-    ) -> Result<(), String> {
-        match self.mode {
-            RAW => out.copy_from_slice(encoded),
-            EXPONENT => decode_exponents(encoded, dtype, out)?,
-            mode => decode_lanes(mode, encoded, dtype, scratch, out)?,
-        }
-        self.verify(dtype, out)
-    }
-
-    fn verify(&self, dtype: Dtype, raw: &[u8]) -> Result<(), String> {
-        if block_sha256(dtype, raw) != self.sha {
-            return Err("native sub-block digest mismatch".into());
-        }
-        Ok(())
     }
 }
 
@@ -93,6 +71,29 @@ pub fn encode_subblocks(raw: &[u8], dtype: TensorDType) -> Result<(Vec<u8>, Stri
     Ok((packed, hex_digest(&root)))
 }
 
+/// Encode a lossless sub-block artifact with authenticated compressed payloads.
+///
+/// Each sub-block uses the same coding choices as `encode_subblocks`. Keep
+/// the returned directory SHA-256 in trusted metadata for reads and exports.
+///
+/// # Errors
+/// Rejects unsupported dtypes, empty or oversized input, and incomplete words.
+pub fn encode_indexed_subblocks(
+    raw: &[u8],
+    dtype: TensorDType,
+) -> Result<(Vec<u8>, String), String> {
+    let dtype = super::native_dtype(dtype)?;
+    super::validate_length(raw.len())?;
+    let subblock = subblock_bytes(raw.len());
+    let mut writer = IndexedWriter::new(dtype, raw.len(), raw.len().div_ceil(subblock));
+    let mut lanes = Vec::new();
+    for chunk in raw.chunks(subblock) {
+        let (mode, payload) = encode_chunk(chunk, dtype, &mut lanes)?;
+        writer.push_hashed(mode, chunk.len(), &payload);
+    }
+    Ok(writer.finish())
+}
+
 fn directory_hash(prefix: &[u8], directory: &[u8]) -> [u8; DIGEST] {
     let mut digest = Sha256::new();
     digest.update(prefix);
@@ -106,27 +107,17 @@ fn directory_hash(prefix: &[u8], directory: &[u8]) -> [u8; DIGEST] {
 /// header and directory. A selection fetches only its intersecting sub-blocks.
 pub struct SubblockReader<R> {
     source: R,
-    dtype: Dtype,
-    len: usize,
-    records: Vec<Record>,
+    index: Index,
 }
 
 impl<R: RangeRead> SubblockReader<R> {
     /// Open an artifact using a trusted directory SHA-256 and exact encoded length.
     /// # Errors
     /// Returns an error for malformed metadata, a wrong digest or a short read.
-    pub fn open(source: R, encoded_len: u64, root: &str) -> Result<Self, String> {
+    pub fn open(mut source: R, encoded_len: u64, root: &str) -> Result<Self, String> {
         if !is_digest(root) {
             return Err("invalid native sub-block root".into());
         }
-        Self::open_inner(source, encoded_len, Some(root))
-    }
-
-    fn open_inner(
-        mut source: R,
-        encoded_len: u64,
-        expected_root: Option<&str>,
-    ) -> Result<Self, String> {
         if !(HEADER as u64..=MAX_ENCODED as u64).contains(&encoded_len) {
             return Err("invalid native sub-block encoded length".into());
         }
@@ -134,55 +125,13 @@ impl<R: RangeRead> SubblockReader<R> {
         source
             .read_exact_at(0, &mut header)
             .map_err(|err| err.to_string())?;
-        if &header[..8] != MAGIC {
-            return Err("invalid native sub-block header".into());
-        }
-        let dtype = super::read_dtype(header[8])?;
-        let len = u32::from_le_bytes(header[9..PREFIX].try_into().expect("fixed header")) as usize;
-        super::validate_length(len)?;
-        let subblock = subblock_bytes(len);
-        let mut directory = vec![0; len.div_ceil(subblock) * RECORD];
-        let mut offset = (HEADER + directory.len()) as u64;
-        if offset >= encoded_len {
-            return Err("truncated native sub-block directory".into());
-        }
+        let parsed = Header::parse(&header, encoded_len)?;
+        let mut directory = vec![0; parsed.directory_len()];
         source
             .read_exact_at(HEADER as u64, &mut directory)
             .map_err(|err| err.to_string())?;
-        let root = directory_hash(&header[..PREFIX], &directory);
-        if root != header[PREFIX..]
-            || expected_root.is_some_and(|expected| expected != hex_digest(&root))
-        {
-            return Err("native sub-block directory digest mismatch".into());
-        }
-        let mut records = Vec::with_capacity(len.div_ceil(subblock));
-        for (i, entry) in directory.chunks_exact(RECORD).enumerate() {
-            let mode = entry[0];
-            let size = u16::from_le_bytes([entry[1], entry[2]]) as usize;
-            let chunk_len = (len - i * subblock).min(subblock);
-            if !(1..=chunk_len).contains(&size)
-                || mode > EXPONENT
-                || (mode == RAW) != (size == chunk_len)
-            {
-                return Err("invalid native sub-block record".into());
-            }
-            records.push(Record {
-                mode,
-                offset,
-                len: size,
-                sha: entry[3..].try_into().expect("fixed record"),
-            });
-            offset += size as u64;
-        }
-        if offset != encoded_len {
-            return Err("native sub-block encoded length mismatch".into());
-        }
-        Ok(Self {
-            source,
-            dtype,
-            len,
-            records,
-        })
+        let index = Index::parse(parsed, &header, &directory, encoded_len, Some(root))?;
+        Ok(Self { source, index })
     }
 
     /// Decode and verify a nonempty half-open range of 16-bit values.
@@ -190,94 +139,158 @@ impl<R: RangeRead> SubblockReader<R> {
     /// Returns an error for out-of-bounds ranges, unavailable bytes or corrupt
     /// selected sub-blocks. No result is returned if any selected block fails.
     pub fn read_values(&mut self, values: Range<usize>) -> Result<Vec<u8>, String> {
-        if values.start >= values.end || values.end > self.len / 2 {
-            return Err("native sub-block value range exceeds block".into());
-        }
-        let first = values.start * 2;
-        let end = values.end * 2;
-        let subblock = subblock_bytes(self.len);
-        let mut output = Vec::with_capacity(end - first);
-        let mut encoded = Vec::new();
+        let (raw, selected) = self.index.select(values)?;
+        let mut output = Vec::with_capacity(raw.len());
         let mut lanes = Vec::new();
         let mut decoded = Vec::new();
-        let first_index = first / subblock;
-        let subblocks_per_read = MAX_PAYLOAD_READ / subblock;
-        let selected = &self.records[first_index..=(end - 1) / subblock];
-        let mut combine = true;
-        for (batch, records) in selected.chunks(subblocks_per_read).enumerate() {
-            // Consecutive directory records have adjacent payloads. Cap the
-            // scratch space by the maximum raw size of the batch.
-            let offset = records[0].offset;
-            let last = &records[records.len() - 1];
-            encoded.resize((last.offset - offset) as usize + last.len, 0);
-            if records.len() == 1 {
-                self.source
-                    .read_exact_at(offset, &mut encoded)
-                    .map_err(|err| err.to_string())?;
-            } else if !combine || self.source.read_exact_at(offset, &mut encoded).is_err() {
-                // Some sources only accept smaller ranges. Retry precisely,
-                // and avoid additional failed combinations in this selection.
-                combine = false;
-                let mut remaining = encoded.as_mut_slice();
-                for record in records {
-                    let (payload, rest) = remaining.split_at_mut(record.len);
-                    self.source
-                        .read_exact_at(record.offset, payload)
-                        .map_err(|err| err.to_string())?;
-                    remaining = rest;
-                }
-            }
-            let batch_index = first_index + batch * subblocks_per_read;
-            for (i, record) in records.iter().enumerate() {
-                let start = (record.offset - offset) as usize;
-                let payload = &encoded[start..start + record.len];
-                let base = (batch_index + i) * subblock;
-                let expected = (self.len - base).min(subblock);
-                let raw = if record.mode == RAW {
-                    record.verify(self.dtype, payload)?;
-                    payload
+        visit_payloads(&mut self.source, selected, |record, payload| {
+            let selected = selected_bytes(&raw, &record.raw);
+            let data = if record.mode == RAW {
+                if self.index.indexed {
+                    record.verify_payload(payload)?;
                 } else {
-                    decoded.resize(expected, 0);
-                    record.decode_into(payload, self.dtype, &mut lanes, &mut decoded)?;
-                    &decoded
-                };
-                output.extend_from_slice(
-                    &raw[first.saturating_sub(base)..(end - base).min(expected)],
-                );
-            }
-        }
+                    record.verify_legacy(self.index.dtype, payload)?;
+                }
+                payload
+            } else {
+                decoded.resize(record.raw.len(), 0);
+                record.decode_into(payload, &self.index, &mut lanes, &mut decoded)?;
+                &decoded
+            };
+            output.extend_from_slice(&data[selected]);
+            Ok(())
+        })?;
         Ok(output)
     }
+
+    /// Export a nonempty half-open value range as a standalone compressed artifact.
+    ///
+    /// Returns the encoded artifact and its directory SHA-256. A copied indexed
+    /// payload is verified against the pinned source directory. Legacy records
+    /// are verified by decoding their selected blocks before reuse.
+    ///
+    /// # Errors
+    /// Rejects invalid ranges, unavailable data and corrupt selected payloads.
+    pub fn export_values(&mut self, values: Range<usize>) -> Result<(Vec<u8>, String), String> {
+        let (raw, records) = self.index.select(values)?;
+        let mut output = IndexedWriter::new(self.index.dtype, raw.len(), records.len());
+        let mut decoded = Vec::new();
+        let mut lanes = Vec::new();
+        visit_payloads(&mut self.source, records, |record, payload| {
+            let selected = selected_bytes(&raw, &record.raw);
+            let whole = selected.len() == record.raw.len();
+            if whole && self.index.indexed {
+                record.verify_payload(payload)?;
+                output.push(record.mode, selected.len(), payload, record.sha);
+            } else {
+                decoded.resize(record.raw.len(), 0);
+                record.decode_into(payload, &self.index, &mut lanes, &mut decoded)?;
+                if whole {
+                    output.push_hashed(record.mode, selected.len(), payload);
+                } else {
+                    let boundary = &decoded[selected];
+                    let (mode, payload) = encode_chunk(boundary, self.index.dtype, &mut lanes)?;
+                    output.push_hashed(mode, boundary.len(), &payload);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(output.finish())
+    }
 }
 
-pub(super) fn decode(packed: &[u8]) -> Result<(TensorDType, Vec<u8>), String> {
-    // An in-memory artifact still verifies its embedded directory digest.
-    let reader = SubblockReader::open_inner(Slice(packed), packed.len() as u64, None)?;
-    let subblock = subblock_bytes(reader.len);
-    let mut raw = vec![0; reader.len];
-    let mut lanes = Vec::new();
-    for (out, record) in raw.chunks_mut(subblock).zip(&reader.records) {
-        let start = record.offset as usize;
-        let encoded = &packed[start..start + record.len];
-        record.decode_into(encoded, reader.dtype, &mut lanes, out)?;
+fn selected_bytes(wanted: &Range<usize>, record: &Range<usize>) -> Range<usize> {
+    wanted.start.saturating_sub(record.start)..(wanted.end.min(record.end) - record.start)
+}
+
+fn visit_payloads(
+    source: &mut impl RangeRead,
+    mut records: &[Record],
+    mut visit: impl FnMut(&Record, &[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut encoded = Vec::new();
+    let mut combine = true;
+    while let Some(first) = records.first() {
+        let count =
+            records.partition_point(|record| record.raw.end <= first.raw.start + MAX_PAYLOAD_READ);
+        let (batch, remaining) = records.split_at(count);
+        let last = &batch[count - 1];
+        encoded.resize(last.offset + last.len - first.offset, 0);
+        if count == 1 {
+            source
+                .read_exact_at(first.offset as u64, &mut encoded)
+                .map_err(|err| err.to_string())?;
+        } else if !combine
+            || source
+                .read_exact_at(first.offset as u64, &mut encoded)
+                .is_err()
+        {
+            combine = false;
+            let mut remaining = encoded.as_mut_slice();
+            for record in batch {
+                let (payload, rest) = remaining.split_at_mut(record.len);
+                source
+                    .read_exact_at(record.offset as u64, payload)
+                    .map_err(|err| err.to_string())?;
+                remaining = rest;
+            }
+        }
+        for record in batch {
+            let start = record.offset - first.offset;
+            visit(record, &encoded[start..start + record.len])?;
+        }
+        records = remaining;
+    }
+    Ok(())
+}
+
+pub(super) fn decode(packed: &[u8], jobs: usize) -> Result<(TensorDType, Vec<u8>), String> {
+    let prefix = packed
+        .get(..HEADER)
+        .ok_or("truncated native sub-block header")?;
+    let header = Header::parse(prefix, packed.len() as u64)?;
+    let directory = &packed[HEADER..HEADER + header.directory_len()];
+    let index = Index::parse(header, prefix, directory, packed.len() as u64, None)?;
+    let mut raw = vec![0; index.len];
+    let jobs = jobs
+        .min(index.len.div_ceil(MIN_PARALLEL_BYTES))
+        .min(index.records.len());
+    if jobs <= 1 {
+        index.decode_records(packed, &index.records, &mut raw)?;
+    } else {
+        thread::scope(|scope| {
+            let group = index.records.len().div_ceil(jobs);
+            let mut remaining = raw.as_mut_slice();
+            let mut groups = index.records.chunks(group);
+            let first = groups.next().expect("nonempty index");
+            let first_out;
+            (first_out, remaining) =
+                remaining.split_at_mut(first.last().expect("nonempty group").raw.end);
+            let mut workers = Vec::with_capacity(jobs - 1);
+            for records in groups {
+                let len = records.last().expect("nonempty group").raw.end - records[0].raw.start;
+                let (out, rest) = remaining.split_at_mut(len);
+                remaining = rest;
+                let index = &index;
+                let worker = thread::Builder::new()
+                    .spawn_scoped(scope, move || index.decode_records(packed, records, out))
+                    .map_err(|err| format!("start native restore worker: {err}"))?;
+                workers.push(worker);
+            }
+            let mut result = index.decode_records(packed, first, first_out);
+            for worker in workers {
+                let decoded = worker
+                    .join()
+                    .unwrap_or_else(|_| Err("native restore worker panicked".into()));
+                result = result.and(decoded);
+            }
+            result
+        })?;
     }
     Ok((
-        reader.dtype.tensor().expect("native dtype was validated"),
+        index.dtype.tensor().expect("native dtype was validated"),
         raw,
     ))
-}
-
-struct Slice<'a>(&'a [u8]);
-
-impl RangeRead for Slice<'_> {
-    fn read_exact_at(&mut self, offset: u64, destination: &mut [u8]) -> std::io::Result<()> {
-        let bytes = usize::try_from(offset)
-            .ok()
-            .and_then(|start| self.0.get(start..)?.get(..destination.len()))
-            .ok_or(io::ErrorKind::UnexpectedEof)?;
-        destination.copy_from_slice(bytes);
-        Ok(())
-    }
 }
 
 fn encode_chunk<'a>(
@@ -453,6 +466,86 @@ fn decode_exponents(encoded: &[u8], dtype: Dtype, out: &mut [u8]) -> Result<(), 
 mod tests {
     use super::*;
 
+    struct Memory<'a>(&'a [u8]);
+
+    impl RangeRead for Memory<'_> {
+        fn read_exact_at(&mut self, offset: u64, out: &mut [u8]) -> std::io::Result<()> {
+            let start = usize::try_from(offset).map_err(std::io::Error::other)?;
+            let source = self
+                .0
+                .get(start..)
+                .and_then(|rest| rest.get(..out.len()))
+                .ok_or(std::io::ErrorKind::UnexpectedEof)?;
+            out.copy_from_slice(source);
+            Ok(())
+        }
+    }
+
+    fn test_index(data: &[u8]) -> Index {
+        let prefix = &data[..HEADER];
+        let header = Header::parse(prefix, data.len() as u64).unwrap();
+        let directory = &data[HEADER..HEADER + header.directory_len()];
+        Index::parse(header, prefix, directory, data.len() as u64, None).unwrap()
+    }
+
+    #[test]
+    fn indexed_export_reuses_whole_payloads_and_skips_unselected_corruption() {
+        let raw: Vec<_> = (0..=u16::MAX).flat_map(u16::to_le_bytes).collect();
+        let (mut encoded, root) = encode_indexed_subblocks(&raw, TensorDType::BF16).unwrap();
+        let source = test_index(&encoded);
+        let range = 5..39000;
+        let last = source.records.last().unwrap();
+        encoded[last.offset] ^= 1;
+        let mut reader =
+            SubblockReader::open(Memory(&encoded), encoded.len() as u64, &root).unwrap();
+        let (slice, digest) = reader.export_values(range.clone()).unwrap();
+        let expected = &raw[range.start * 2..range.end * 2];
+        assert_eq!(decode(&slice, 1).unwrap().1, expected);
+        let read = SubblockReader::open(Memory(&slice), slice.len() as u64, &digest)
+            .unwrap()
+            .read_values(0..expected.len() / 2)
+            .unwrap();
+        assert_eq!(read, expected);
+        let exported = test_index(&slice);
+        for (original, copied) in source.records[1..4].iter().zip(&exported.records[1..4]) {
+            assert_eq!(original.mode, copied.mode);
+            assert_eq!(original.sha, copied.sha);
+            assert_eq!(
+                encoded[original.offset..original.offset + original.len],
+                slice[copied.offset..copied.offset + copied.len]
+            );
+        }
+        assert!(reader.export_values(0..raw.len() / 2).is_err());
+        assert!(decode(&encoded, 2).is_err());
+    }
+
+    #[test]
+    fn indexed_directory_rejects_inconsistent_lengths_even_with_matching_root() {
+        let (packed, _) = encode_indexed_subblocks(&vec![0; 8192], TensorDType::F16).unwrap();
+        for (field, value) in [
+            (HEADER, 255),
+            (HEADER + 3, 1),
+            (HEADER + 4, 0),
+            (HEADER + 1, 0),
+        ] {
+            let mut invalid = packed.clone();
+            if invalid[field] == value {
+                continue;
+            }
+            invalid[field] = value;
+            let root = directory_hash(
+                &invalid[..PREFIX],
+                &invalid[HEADER..HEADER + 2 * INDEXED_RECORD],
+            );
+            invalid[PREFIX..HEADER].copy_from_slice(&root);
+            assert!(decode(&invalid, 1).is_err());
+            assert!(
+                SubblockReader::open(Memory(&invalid), invalid.len() as u64, &hex_digest(&root))
+                    .is_err()
+            );
+        }
+    }
+
     #[test]
     fn exponent_escape_round_trips_sparse_outliers_and_rejects_invalid_streams() {
         for dtype in [Dtype::F16, Dtype::Bf16] {
@@ -483,7 +576,8 @@ mod tests {
     fn maximum_native_subblock_input_round_trips() {
         let raw = vec![0x80; MAX_BLOCK];
         let (packed, _) = encode_subblocks(&raw, TensorDType::BF16).unwrap();
-        assert_eq!(decode(&packed).unwrap().1, raw);
+        assert_eq!(decode(&packed, 1).unwrap().1, raw);
+        assert_eq!(decode(&packed, 4).unwrap().1, raw);
         assert!(encode_subblocks(&vec![0; MAX_BLOCK + 2], TensorDType::BF16).is_err());
     }
 }
