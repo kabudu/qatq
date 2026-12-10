@@ -5,11 +5,11 @@ use std::{io::Write, path::Path};
 use super::{Dtype, MAX_BLOCK, block_sha256, open_regular, read_bounded, write_staged};
 use crate::fast_paths::{
     transpose_u16_le_rot1_planes, transpose_u16_le_to_be_plane_slices, untranspose_u16_le_into,
-    zstd_compress, zstd_compress_planes_flushed_bounded, zstd_decompress_into,
+    zstd_compress, zstd_compress_planes_flushed_bounded, zstd_decompress_into, zstd_frame_matches,
 };
 
 mod subblock;
-pub use subblock::{SubblockReader, encode_subblocks};
+pub use subblock::{SubblockReader, encode_indexed_subblocks, encode_subblocks};
 
 const MAGIC: &[u8; 8] = b"QATQNT16";
 const HEADER: usize = 8 + 1 + 1 + 4 + 32;
@@ -104,12 +104,7 @@ fn compress_lanes(
 }
 
 fn decode_frame(encoded: &[u8], out: &mut [u8]) -> Result<(), String> {
-    if zstd::zstd_safe::find_frame_compressed_size(encoded) != Ok(encoded.len())
-        || zstd::zstd_safe::get_frame_content_size(encoded)
-            .ok()
-            .flatten()
-            != Some(out.len() as u64)
-    {
+    if !zstd_frame_matches(encoded, out.len()) {
         return Err("invalid native tensor Zstd frame".into());
     }
     let len = zstd_decompress_into(encoded, out).map_err(|err| err.to_string())?;
@@ -125,8 +120,25 @@ fn decode_frame(encoded: &[u8], out: &mut [u8]) -> Result<(), String> {
 /// Returns an error for an invalid or corrupted block. Decode allocates at most
 /// 1 MiB of temporary decoded lanes and 1 MiB for the result.
 pub fn decode_block(packed: &[u8]) -> Result<(crate::TensorDType, Vec<u8>), String> {
-    if packed.starts_with(subblock::MAGIC) {
-        return subblock::decode(packed);
+    decode_block_with_jobs(packed, 1)
+}
+
+/// Decode a native artifact with a budget of one through 16 workers.
+///
+/// Small and legacy artifacts decode serially. Work on large sub-block
+/// artifacts is joined and verified before bytes are returned.
+///
+/// # Errors
+/// Returns an error for invalid worker budgets or invalid or corrupt input.
+pub fn decode_block_with_jobs(
+    packed: &[u8],
+    jobs: usize,
+) -> Result<(crate::TensorDType, Vec<u8>), String> {
+    if !(1..=super::parallel::MAX_JOBS).contains(&jobs) {
+        return Err("checkpoint --jobs must be between 1 and 16".into());
+    }
+    if packed.starts_with(subblock::MAGIC) || packed.starts_with(subblock::INDEXED_MAGIC) {
+        return subblock::decode(packed, jobs);
     }
     if packed.len() < HEADER || &packed[..8] != MAGIC {
         return Err("invalid native tensor header".into());
@@ -157,17 +169,23 @@ fn decode_lanes(
     out: &mut [u8],
 ) -> Result<(), String> {
     let len = out.len();
-    let (high, low) = match mode {
+    let (high, low): (&[u8], &[u8]) = match mode {
         1 if !body.is_empty() && body.len() < len => {
-            scratch.resize(len, 0);
-            decode_frame(body, scratch)?;
-            scratch.split_at(len / 2)
+            if scratch.len() < len {
+                scratch.resize(len, 0);
+            }
+            let lanes = &mut scratch[..len];
+            decode_frame(body, lanes)?;
+            lanes.split_at(len / 2)
         }
         2 if body.len() > len / 2 && body.len() < len => {
             let (low, compressed) = body.split_at(len / 2);
-            scratch.resize(len / 2, 0);
-            decode_frame(compressed, scratch)?;
-            (scratch.as_slice(), low)
+            if scratch.len() < len / 2 {
+                scratch.resize(len / 2, 0);
+            }
+            let high = &mut scratch[..len / 2];
+            decode_frame(compressed, high)?;
+            (high, low)
         }
         _ => return Err("invalid native tensor representation".into()),
     };
@@ -190,23 +208,56 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
                     let (bytes, root) = encode_subblocks(&raw, dtype)?;
                     (bytes, output, Some(root))
                 }
-                _ => return Err("expected optional --sub-blocks flag".into()),
+                ["--indexed-sub-blocks"] => {
+                    let (bytes, root) = encode_indexed_subblocks(&raw, dtype)?;
+                    (bytes, output, Some(root))
+                }
+                _ => {
+                    return Err(
+                        "expected optional --sub-blocks or --indexed-sub-blocks flag".into(),
+                    );
+                }
             }
         }
-        ["decode", input, output] => (
-            decode_block(&read_bounded(Path::new(input), subblock::MAX_ENCODED)?)?.1,
+        ["decode", input, output, flags @ ..] => {
+            let jobs = match flags {
+                [] => 1,
+                ["--jobs", jobs] => jobs
+                    .parse()
+                    .map_err(|_| "checkpoint --jobs must be between 1 and 16")?,
+                _ => return Err("expected optional --jobs <1-16>".into()),
+            };
+            (
+                decode_block_with_jobs(
+                    &read_bounded(Path::new(input), subblock::MAX_ENCODED)?,
+                    jobs,
+                )?
+                .1,
+                output,
+                None,
+            )
+        }
+        [
+            command @ ("range" | "export"),
+            input,
+            root,
+            first,
+            end,
             output,
-            None,
-        ),
-        ["range", input, root, first, end, output] => {
+        ] => {
             let first = first.parse().map_err(|_| "invalid first value")?;
             let end = end.parse().map_err(|_| "invalid end value")?;
             let file = open_regular(Path::new(input)).map_err(|err| err.to_string())?;
             let len = file.metadata().map_err(|err| err.to_string())?.len();
             let mut reader = SubblockReader::open(file, len, root)?;
-            (reader.read_values(first..end)?, output, None)
+            if *command == "export" {
+                let (bytes, root) = reader.export_values(first..end)?;
+                (bytes, output, Some(root))
+            } else {
+                (reader.read_values(first..end)?, output, None)
+            }
         }
-        _ => return Err("expected native encode, decode or range".into()),
+        _ => return Err("expected native encode, decode, range or export".into()),
     };
     write_staged(Path::new(output), false, |file| {
         file.write_all(&bytes).map_err(|err| err.to_string())

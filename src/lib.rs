@@ -830,7 +830,7 @@ pub fn decode_qatq_exact_tensor_le(payload: &[u8]) -> Result<DecodedTensor, Qatq
             decode_byte_plane_packed_runs_to_u16_le(body, expected_len, header.value_count)?
         }
         QATQ_EXACT_STRATEGY_BYTE_PLANE_ZSTD => {
-            let plane_bytes = fast_paths::zstd_decompress(body, expected_len)
+            let plane_bytes = fast_paths::zstd_decompress_exact(body, expected_len)
                 .map_err(|_| QatqError::InvalidResidualStream)?;
             if plane_bytes.len() != expected_len {
                 return Err(QatqError::InvalidResidualStream);
@@ -839,7 +839,7 @@ pub fn decode_qatq_exact_tensor_le(payload: &[u8]) -> Result<DecodedTensor, Qatq
             fast_paths::untranspose_be_planes_to_u16_le_and_checksum(p0, p1, false)
         }
         QATQ_EXACT_STRATEGY_ADJACENT_XOR_BYTE_PLANE_ZSTD => {
-            let residual_planes = fast_paths::zstd_decompress(body, expected_len)
+            let residual_planes = fast_paths::zstd_decompress_exact(body, expected_len)
                 .map_err(|_| QatqError::InvalidResidualStream)?;
             decode_adjacent_xor_u16_byte_planes_to_le(
                 &residual_planes,
@@ -854,9 +854,11 @@ pub fn decode_qatq_exact_tensor_le(payload: &[u8]) -> Result<DecodedTensor, Qatq
             let stride =
                 u32::from_be_bytes(body[..STRIDED_U16_XOR_METADATA_LEN].try_into().unwrap())
                     as usize;
-            let residual_planes =
-                fast_paths::zstd_decompress(&body[STRIDED_U16_XOR_METADATA_LEN..], expected_len)
-                    .map_err(|_| QatqError::InvalidResidualStream)?;
+            let residual_planes = fast_paths::zstd_decompress_exact(
+                &body[STRIDED_U16_XOR_METADATA_LEN..],
+                expected_len,
+            )
+            .map_err(|_| QatqError::InvalidResidualStream)?;
             decode_strided_xor_u16_byte_planes_to_le(
                 &residual_planes,
                 expected_len,
@@ -2145,7 +2147,7 @@ fn decode_qatq_exact_byte_plane_zstd_and_checksum(
     header: &Header,
 ) -> Result<(Vec<f32>, u64), QatqError> {
     let expected_len = checked_value_byte_len(header.value_count)?;
-    let plane_bytes = fast_paths::zstd_decompress(body, expected_len)
+    let plane_bytes = fast_paths::zstd_decompress_exact(body, expected_len)
         .map_err(|_| QatqError::InvalidResidualStream)?;
     if plane_bytes.len() != expected_len {
         return Err(QatqError::InvalidResidualStream);
@@ -2164,7 +2166,7 @@ fn decode_qatq_exact_quaternion_chain_zstd_and_checksum(
     header: &Header,
 ) -> Result<(Vec<f32>, u64), QatqError> {
     let expected_len = checked_value_byte_len(header.value_count)?;
-    let plane_bytes = fast_paths::zstd_decompress(body, expected_len)
+    let plane_bytes = fast_paths::zstd_decompress_exact(body, expected_len)
         .map_err(|_| QatqError::InvalidResidualStream)?;
     if plane_bytes.len() != expected_len {
         return Err(QatqError::InvalidResidualStream);
@@ -2243,6 +2245,9 @@ fn decode_byte_runs_to_u16_le(
     bytes: &[u8],
     expected_len: usize,
 ) -> Result<(Vec<u8>, u64), QatqError> {
+    if expected_len > (bytes.len() / 3).saturating_mul(u16::MAX as usize) {
+        return Err(QatqError::InvalidResidualStream);
+    }
     let mut out = vec![0_u8; expected_len];
     let mut decoded_len = 0_usize;
     let mut offset = 0_usize;
@@ -2303,6 +2308,9 @@ fn decode_byte_plane_runs_to_u16_le(
     element_count: usize,
 ) -> Result<(Vec<u8>, u64), QatqError> {
     if expected_len != element_count * 2 {
+        return Err(QatqError::InvalidResidualStream);
+    }
+    if expected_len > (bytes.len() / 3).saturating_mul(u16::MAX as usize) {
         return Err(QatqError::InvalidResidualStream);
     }
     let mut out = vec![0_u8; expected_len];
@@ -2377,6 +2385,9 @@ fn decode_byte_plane_packed_runs_to_u16_le(
     if expected_len != element_count * 2 {
         return Err(QatqError::InvalidResidualStream);
     }
+    if expected_len > bytes.len().saturating_mul(PACKED_RUN_MAX_LEN) {
+        return Err(QatqError::InvalidResidualStream);
+    }
     let mut out = vec![0_u8; expected_len];
     let mut decoded_len = 0_usize;
     let mut offset = 0_usize;
@@ -2443,6 +2454,9 @@ fn decode_byte_plane_packed_runs_to_words(
     value_count: usize,
 ) -> Result<Vec<u32>, QatqError> {
     if expected_len != value_count * 4 {
+        return Err(QatqError::InvalidResidualStream);
+    }
+    if expected_len > bytes.len().saturating_mul(PACKED_RUN_MAX_LEN) {
         return Err(QatqError::InvalidResidualStream);
     }
     let mut words = vec![0_u32; value_count];
@@ -2525,6 +2539,9 @@ fn decode_byte_plane_runs_to_words(
     value_count: usize,
 ) -> Result<Vec<u32>, QatqError> {
     if expected_len != value_count * 4 {
+        return Err(QatqError::InvalidResidualStream);
+    }
+    if expected_len > (bytes.len() / 3).saturating_mul(u16::MAX as usize) {
         return Err(QatqError::InvalidResidualStream);
     }
     let mut words = vec![0_u32; value_count];
@@ -3430,7 +3447,7 @@ fn parse_bit_split_header<'a>(
         let expected_zstd_len = zstd_plane_count
             .checked_mul(element_count)
             .ok_or(QatqError::InvalidResidualStream)?;
-        let dec = fast_paths::zstd_decompress(zstd_payload, expected_zstd_len)
+        let dec = fast_paths::zstd_decompress_exact(zstd_payload, expected_zstd_len)
             .map_err(|_| QatqError::InvalidResidualStream)?;
         if dec.len() != expected_zstd_len {
             return Err(QatqError::InvalidResidualStream);
@@ -4070,6 +4087,9 @@ fn decode_byte_runs_to_f32(
     value_count: usize,
 ) -> Result<Vec<f32>, QatqError> {
     if expected_len != value_count * 4 {
+        return Err(QatqError::InvalidResidualStream);
+    }
+    if expected_len > (bytes.len() / 3).saturating_mul(u16::MAX as usize) {
         return Err(QatqError::InvalidResidualStream);
     }
     let mut values = Vec::with_capacity(value_count);

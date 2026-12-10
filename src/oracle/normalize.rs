@@ -18,7 +18,8 @@ use super::{
     model::ORACLE_SCHEMA_VERSION,
 };
 
-const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+/// Maximum encoded size of an Oracle request.
+pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

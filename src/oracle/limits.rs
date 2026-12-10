@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 pub const HARD_MAX_DIMENSION: u32 = 16_384;
 pub const HARD_MAX_DEGREE: u32 = 4_096;
+/// Maximum certificate byte budget accepted by the Oracle.
 pub const HARD_MAX_CERTIFICATE_BYTES: u64 = 64 * 1024 * 1024;
 pub const HARD_MAX_MEMORY_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub const HARD_MAX_SECONDS: u64 = 86_400;

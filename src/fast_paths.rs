@@ -141,6 +141,7 @@ pub fn zstd_compress_planes_flushed_bounded(
     cached.unwrap_or_else(|| run_with_ctx(&mut zstd::bulk::Compressor::new(level).ok()?))
 }
 
+#[cfg(any(test, feature = "checkpoint"))]
 #[inline]
 pub fn zstd_decompress(bytes: &[u8], capacity: usize) -> Result<Vec<u8>, std::io::Error> {
     // A caller's thread-local destructor may run after this cache is dropped.
@@ -154,6 +155,48 @@ pub(crate) fn zstd_decompress_into(bytes: &[u8], out: &mut [u8]) -> std::io::Res
     ZSTD_DECOMPRESSOR
         .try_with(|cell| cell.borrow_mut().decompress_to_buffer(bytes, out))
         .unwrap_or_else(|_| zstd::bulk::Decompressor::new()?.decompress_to_buffer(bytes, out))
+}
+
+pub(crate) fn zstd_frame_matches(bytes: &[u8], expected: usize) -> bool {
+    zstd::zstd_safe::find_frame_compressed_size(bytes) == Ok(bytes.len())
+        && zstd::zstd_safe::get_frame_content_size(bytes)
+            .ok()
+            .flatten()
+            == Some(expected as u64)
+}
+
+pub(crate) fn zstd_decompress_exact(bytes: &[u8], expected: usize) -> std::io::Result<Vec<u8>> {
+    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid Zstd frame");
+    if !zstd_frame_matches(bytes, expected) {
+        return Err(invalid());
+    }
+    let mut out = Vec::new();
+    out.try_reserve_exact(expected)
+        .map_err(std::io::Error::other)?;
+    let len = ZSTD_DECOMPRESSOR
+        .try_with(|cell| cell.borrow_mut().decompress_to_buffer(bytes, &mut out))
+        .unwrap_or_else(|_| {
+            zstd::bulk::Decompressor::new()?.decompress_to_buffer(bytes, &mut out)
+        })?;
+    if len != expected || out.len() != expected {
+        return Err(invalid());
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+#[test]
+fn zstd_exact_requires_one_declared_frame_before_decoding() {
+    let original = [19; 1024];
+    let frame = zstd_compress(&original, 1).unwrap();
+    assert_eq!(
+        zstd_decompress_exact(&frame, original.len()).unwrap(),
+        original
+    );
+    assert!(zstd_decompress_exact(&frame, original.len() * 64).is_err());
+    let mut concatenated = frame;
+    concatenated.extend_from_slice(&zstd_compress(&[], 1).unwrap());
+    assert!(zstd_decompress_exact(&concatenated, original.len()).is_err());
 }
 
 #[inline]
@@ -268,7 +311,11 @@ pub fn bytes_be_to_f32_and_checksum(body: &[u8]) -> (Vec<f32>, u64) {
     let mut values: Vec<f32> = Vec::with_capacity(value_count);
     let mut i = 0_usize;
 
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    #[cfg(all(
+        target_arch = "aarch64",
+        target_feature = "neon",
+        target_endian = "little"
+    ))]
     unsafe {
         use std::arch::aarch64::{vld1q_u8, vrev32q_u8, vst1q_u8};
         let src = body.as_ptr();
@@ -300,7 +347,7 @@ pub fn swap_be_to_u16_le_and_checksum(body: &[u8]) -> (Vec<u8>, u64) {
     let mut out = vec![0_u8; len];
     let mut i = 0_usize;
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     unsafe {
         use std::arch::aarch64::{vld1q_u8, vrev16q_u8, vst1q_u8};
         let src = body.as_ptr();
@@ -340,7 +387,7 @@ pub fn transpose_u16_le_to_be_plane_slices(bytes_le: &[u8], p0: &mut [u8], p1: &
 
     let mut i = 0_usize;
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     unsafe {
         use std::arch::aarch64::{vld2q_u8, vst1q_u8};
         let src = bytes_le.as_ptr();
@@ -383,7 +430,7 @@ pub fn transpose_u16_le_rot1_planes(bytes_le: &[u8], p0: &mut [u8], p1: &mut [u8
     assert_eq!(bytes_le.len(), n * 2);
     let mut i = 0_usize;
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     unsafe {
         use std::arch::aarch64::{vld2q_u8, vorrq_u8, vshlq_n_u8, vshrq_n_u8, vst1q_u8};
         let src = bytes_le.as_ptr();
@@ -436,7 +483,7 @@ pub(crate) fn untranspose_u16_le_into(p0: &[u8], p1: &[u8], rot1: bool, out: &mu
     assert_eq!(out.len(), n * 2);
     let mut i = 0_usize;
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     unsafe {
         use std::arch::aarch64::{
             uint8x16x2_t, vld1q_u8, vorrq_u8, vshlq_n_u8, vshrq_n_u8, vst2q_u8,
@@ -478,12 +525,12 @@ pub(crate) fn untranspose_u16_le_into(p0: &[u8], p1: &[u8], rot1: bool, out: &mu
 #[cfg(test)]
 pub fn rot1_hi16_planes(src_p0: &[u8], src_p1: &[u8], dst_p0: &mut [u8], dst_p1: &mut [u8]) {
     let n = src_p0.len();
-    debug_assert_eq!(src_p1.len(), n);
-    debug_assert_eq!(dst_p0.len(), n);
-    debug_assert_eq!(dst_p1.len(), n);
+    assert_eq!(src_p1.len(), n);
+    assert_eq!(dst_p0.len(), n);
+    assert_eq!(dst_p1.len(), n);
     let mut i = 0_usize;
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     unsafe {
         use std::arch::aarch64::{vld1q_u8, vorrq_u8, vshlq_n_u8, vshrq_n_u8, vst1q_u8};
         while i + 16 <= n {
@@ -521,7 +568,11 @@ pub fn transpose_f32_to_be_planes_and_checksum(values: &[f32]) -> (Vec<u8>, u64)
     let (p2, p3) = rest.split_at_mut(n);
 
     let mut i = 0_usize;
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    #[cfg(all(
+        target_arch = "aarch64",
+        target_feature = "neon",
+        target_endian = "little"
+    ))]
     unsafe {
         use std::arch::aarch64::{vld4q_u8, vst1q_u8};
         let src = values.as_ptr() as *const u8;
@@ -562,13 +613,17 @@ pub fn untranspose_be_planes_to_f32_and_checksum(
     rot1_hi16: bool,
 ) -> (Vec<f32>, u64) {
     let n = p0.len();
-    debug_assert_eq!(p1.len(), n);
-    debug_assert_eq!(p2.len(), n);
-    debug_assert_eq!(p3.len(), n);
+    assert_eq!(p1.len(), n);
+    assert_eq!(p2.len(), n);
+    assert_eq!(p3.len(), n);
     let mut values: Vec<f32> = Vec::with_capacity(n);
     let mut i = 0_usize;
 
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    #[cfg(all(
+        target_arch = "aarch64",
+        target_feature = "neon",
+        target_endian = "little"
+    ))]
     unsafe {
         use std::arch::aarch64::{
             uint8x16x4_t, vld1q_u8, vorrq_u8, vshlq_n_u8, vshrq_n_u8, vst4q_u8,

@@ -16,13 +16,13 @@ pub use certificate::{
     ImpossibilityCertificate, SphericalRankinNegativeWitness, TheoremIdentity,
 };
 pub use checker::{CertificateCheck, check_certificate, check_certificate_json};
-pub use limits::{OracleResourceLimits, ResourceConsumption};
+pub use limits::{HARD_MAX_CERTIFICATE_BYTES, OracleResourceLimits, ResourceConsumption};
 pub use model::{
     BinaryCodeModel, BoundRequest, ConstructionRequest, OracleRequest, RepresentationModel,
     SphericalCodeModel,
 };
 pub use normalize::{
-    EvaluationResult, NormalizedBinaryModel, NormalizedModel, NormalizedRequest,
+    EvaluationResult, MAX_REQUEST_BYTES, NormalizedBinaryModel, NormalizedModel, NormalizedRequest,
     NormalizedSphericalModel, OracleError, evaluate, evaluate_json, normalize_request,
     parse_request, recompute_request_digest,
 };

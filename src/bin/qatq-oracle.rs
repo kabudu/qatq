@@ -1,10 +1,21 @@
-use std::{env, fs, path::Path};
+use std::{env, fs, io::Read, path::Path};
 
 use qatq::oracle::{
-    CertificateCheck, ImpossibilityCertificate, OracleOutcome, check_certificate_json, evaluate,
+    CertificateCheck, HARD_MAX_CERTIFICATE_BYTES, ImpossibilityCertificate, MAX_REQUEST_BYTES,
+    OracleOutcome, check_certificate_json, evaluate,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+
+const CHECK_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+fn read_at_most(input: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    fs::File::open(input)
+        .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|error| format!("failed to read {input}: {error}"))?;
+    Ok(bytes)
+}
 
 fn main() {
     let code = match run() {
@@ -47,7 +58,7 @@ fn evaluate_command(args: &[String]) -> Result<i32, String> {
             return Ok(3);
         }
     };
-    let bytes = fs::read(input).map_err(|error| format!("failed to read {input}: {error}"))?;
+    let bytes = read_at_most(input, MAX_REQUEST_BYTES)?;
     let result = evaluate(&bytes);
     let rendered = serde_json::to_vec_pretty(&result.outcome)
         .map_err(|error| format!("failed to serialize outcome: {error}"))?;
@@ -64,8 +75,8 @@ fn check_command(args: &[String]) -> Result<i32, String> {
         print_usage();
         return Ok(4);
     };
-    let bytes = fs::read(input).map_err(|error| format!("failed to read {input}: {error}"))?;
-    let result = check_certificate_json(&bytes, 16 * 1024 * 1024);
+    let bytes = read_at_most(input, CHECK_MAX_BYTES)?;
+    let result = check_certificate_json(&bytes, CHECK_MAX_BYTES);
     println!(
         "{}",
         serde_json::to_string_pretty(&result)
@@ -83,7 +94,10 @@ fn inspect_command(args: &[String]) -> Result<i32, String> {
         print_usage();
         return Ok(4);
     };
-    let bytes = fs::read(input).map_err(|error| format!("failed to read {input}: {error}"))?;
+    let bytes = read_at_most(input, HARD_MAX_CERTIFICATE_BYTES as usize)?;
+    if bytes.len() as u64 > HARD_MAX_CERTIFICATE_BYTES {
+        return Err("certificate exceeds input byte limit".into());
+    }
     let certificate: ImpossibilityCertificate =
         serde_json::from_slice(&bytes).map_err(|error| format!("invalid certificate: {error}"))?;
     println!(
@@ -130,7 +144,14 @@ fn write_bundle(
             temporary.display()
         ));
     }
-    fs::create_dir(&temporary)
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&temporary)
         .map_err(|error| format!("failed to create {}: {error}", temporary.display()))?;
     let operation = write_bundle_contents(&temporary, result, outcome_bytes).and_then(|()| {
         fs::rename(&temporary, directory).map_err(|error| {

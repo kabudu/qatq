@@ -11,6 +11,9 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 qatq = { path = "..", default-features = false }
 
+[features]
+checkpoint = ["qatq/checkpoint"]
+
 [[bin]]
 name = "decode_payload"
 path = "fuzz_targets/decode_payload.rs"
@@ -31,3 +34,11 @@ path = "fuzz_targets/qatq_exact_typed_roundtrip.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "native_checkpoint"
+path = "fuzz_targets/native_checkpoint.rs"
+test = false
+doc = false
+bench = false
+required-features = ["checkpoint"]

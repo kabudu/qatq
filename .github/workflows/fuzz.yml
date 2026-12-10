@@ -5,6 +5,9 @@ on:
     - cron: "23 3 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   fuzz:
     name: scheduled fuzz
@@ -15,12 +18,16 @@ jobs:
         target:
           - decode_payload
           - qatq_exact_roundtrip
+          - qatq_exact_typed_roundtrip
+          - native_checkpoint
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394
+        with:
+          toolchain: nightly
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked
       - name: Build fuzz target
-        run: cargo fuzz build ${{ matrix.target }}
+        run: cargo fuzz build --features checkpoint ${{ matrix.target }}
       - name: Run fuzz target
-        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=1800 -timeout=30
+        run: cargo fuzz run --features checkpoint ${{ matrix.target }} -- -max_total_time=1800 -timeout=30

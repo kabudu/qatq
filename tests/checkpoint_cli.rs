@@ -1409,6 +1409,90 @@ struct TraceRead {
     reads: std::rc::Rc<std::cell::RefCell<Vec<std::ops::Range<usize>>>>,
 }
 
+#[test]
+fn native_export_and_parallel_decode_preserve_exact_values_and_atomic_failure() {
+    let raw: Vec<_> = (0..=u16::MAX)
+        .chain(0..=u16::MAX)
+        .chain(0..=u16::MAX)
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    for dtype in ["f16", "bf16"] {
+        for flag in ["--sub-blocks", "--indexed-sub-blocks"] {
+            let f = Fixture::new();
+            f.put("tensor.raw", &raw);
+            let root = pass(f.run(&["native", "encode", dtype, "tensor.raw", "source", flag]));
+            pass(f.run(&["native", "decode", "source", "restore", "--jobs", "16"]));
+            assert_eq!(f.get("restore"), raw);
+            let slice_root = pass(f.run(&[
+                "native",
+                "export",
+                "source",
+                root.trim(),
+                "11",
+                "190001",
+                "export",
+            ]));
+            let slice = &raw[22..380002];
+            pass(f.run(&["native", "decode", "export", "slice.raw", "--jobs", "4"]));
+            assert_eq!(f.get("slice.raw"), slice);
+            let nested_root = pass(f.run(&[
+                "native",
+                "export",
+                "export",
+                slice_root.trim(),
+                "3",
+                "17000",
+                "nested",
+            ]));
+            pass(f.run(&[
+                "native",
+                "range",
+                "nested",
+                nested_root.trim(),
+                "8180",
+                "8220",
+                "nested.raw",
+            ]));
+            assert_eq!(f.get("nested.raw"), slice[2 * 8183..2 * 8223]);
+            fail(
+                f.run(&["native", "decode", "source", "absent", "--jobs", "17"]),
+                "must be between",
+            );
+            let mut corrupt = f.get("export");
+            *corrupt.last_mut().unwrap() ^= 1;
+            f.put("bad", corrupt);
+            f.put("sentinel", b"unchanged");
+            for destination in ["sentinel", "absent"] {
+                fail(
+                    f.run(&["native", "decode", "bad", destination, "--jobs", "4"]),
+                    "payload digest mismatch",
+                );
+                fail(
+                    f.run(&[
+                        "native",
+                        "export",
+                        "bad",
+                        slice_root.trim(),
+                        "0",
+                        "189990",
+                        destination,
+                    ]),
+                    "payload digest mismatch",
+                );
+            }
+            assert_eq!(f.get("sentinel"), b"unchanged");
+            assert!(!f.0.join("absent").exists());
+            assert!(
+                !fs::read_dir(&f.0).unwrap().any(|f| f
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".tmp."))
+            );
+        }
+    }
+}
+
 impl qatq::checkpoint::archive::RangeRead for TraceRead {
     fn read_exact_at(&mut self, offset: u64, destination: &mut [u8]) -> std::io::Result<()> {
         let start = usize::try_from(offset).unwrap();

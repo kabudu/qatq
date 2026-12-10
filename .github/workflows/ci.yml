@@ -8,15 +8,20 @@ on:
       - master
       - "codex/**"
 
+permissions:
+  contents: read
+
 jobs:
   rust:
     name: rust
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Reject em dashes
         run: python3 scripts/check_no_em_dash.py
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
       - name: Format
         run: cargo fmt --check
       - name: Check
@@ -26,7 +31,7 @@ jobs:
       - name: Verify KV geometry evidence
         run: python3 scripts/verify_kv_geometry_corpus.py
       - name: Check fuzz targets
-        run: cargo check --manifest-path fuzz/Cargo.toml
+        run: cargo check --locked --all-features --manifest-path fuzz/Cargo.toml
       - name: Verify public fixtures
         run: cargo run --bin qatq -- fixture verify --manifest fixtures/public.manifest --output docs/PUBLIC_FIXTURE_AUDIT.ci.md
       - name: Public production gate
@@ -55,8 +60,10 @@ jobs:
     name: independent Oracle validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
       - name: Reproduce every finite certificate row with SageMath
         run: scripts/run_oracle_independent_validation.sh "$RUNNER_TEMP/oracle-evidence"
       - name: Compare with published machine-readable results
