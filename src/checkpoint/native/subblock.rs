@@ -24,7 +24,8 @@ pub(super) const INDEXED_MAGIC: &[u8; 8] = b"QATQNI16";
 pub(super) const DENSE_MAGIC: &[u8; 8] = b"QATQND16";
 const MIN_PARALLEL_BYTES: usize = 96 * 1024;
 const MIN_SUBBLOCK: usize = 4096;
-const MAX_DENSE_SUBBLOCK: usize = 8 * MIN_SUBBLOCK;
+const MAX_INDEXED_SUBBLOCK: usize = 4 * MIN_SUBBLOCK;
+const MAX_DENSE_SUBBLOCK: usize = 2 * MAX_INDEXED_SUBBLOCK;
 const MAX_PAYLOAD_READ: usize = 64 * 1024;
 
 const PREFIX: usize = 8 + 1 + 4;
@@ -118,7 +119,7 @@ pub fn encode_dense_indexed_subblocks(
         dtype,
         raw.len(),
         raw.len().div_ceil(dense_size),
-        dense_size > 4 * MIN_SUBBLOCK,
+        dense_size > MAX_INDEXED_SUBBLOCK,
     );
     let mut lanes = Vec::new();
     for chunk in raw.chunks(dense_size) {
@@ -244,8 +245,10 @@ impl<R: RangeRead> SubblockReader<R> {
     /// Rejects invalid ranges, unavailable data and corrupt selected payloads.
     pub fn export_values(&mut self, values: Range<usize>) -> Result<(Vec<u8>, String), String> {
         let (raw, records) = self.index.select(values)?;
-        let mut output =
-            IndexedWriter::new(self.index.dtype, raw.len(), records.len(), self.index.dense);
+        let dense = records
+            .iter()
+            .any(|record| selected_bytes(&raw, &record.raw).len() > MAX_INDEXED_SUBBLOCK);
+        let mut output = IndexedWriter::new(self.index.dtype, raw.len(), records.len(), dense);
         let mut decoded = Vec::new();
         let mut lanes = Vec::new();
         visit_payloads(&mut self.source, records, |record, payload| {
@@ -580,6 +583,9 @@ mod tests {
             assert_eq!(reader.read_values(range.clone()).unwrap(), expected);
             let (slice, _) = reader.export_values(range.clone()).unwrap();
             assert_eq!(decode(&slice, 4).unwrap(), (dtype, expected));
+            let (small_slice, _) = reader.export_values(11..1011).unwrap();
+            assert!(small_slice.starts_with(INDEXED_MAGIC));
+            assert_eq!(decode(&small_slice, 4).unwrap().1, raw[22..2022]);
 
             let first = test_index(&packed).records[0].offset;
             let mut corrupt = packed.clone();
@@ -590,8 +596,12 @@ mod tests {
             assert!(reader.read_values(0..32).is_err());
             assert_eq!(reader.read_values(16384..16416).unwrap(), raw[..64]);
 
+            let directory_end = HEADER + test_index(&packed).records.len() * INDEXED_RECORD;
             let mut wrong_magic = packed;
             wrong_magic[..8].copy_from_slice(INDEXED_MAGIC);
+            let digest =
+                directory_hash(&wrong_magic[..PREFIX], &wrong_magic[HEADER..directory_end]);
+            wrong_magic[PREFIX..HEADER].copy_from_slice(&digest);
             assert!(decode(&wrong_magic, 1).is_err());
         }
     }

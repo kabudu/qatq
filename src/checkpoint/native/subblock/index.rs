@@ -6,8 +6,8 @@ use sha2::{Digest, Sha256};
 
 use super::{
     DENSE_MAGIC, DIGEST, Dtype, EXPONENT, HEADER, INDEXED_MAGIC, INDEXED_RECORD, LENGTH_BITS,
-    LENGTH_MASK, MAGIC, MAX_DENSE_SUBBLOCK, MAX_ENCODED, MAX_RECORDS, MIN_SUBBLOCK, PREFIX, RAW,
-    RECORD, block_sha256, decode_exponents, decode_lanes, directory_hash, fields, hex_digest,
+    LENGTH_MASK, MAGIC, MAX_DENSE_SUBBLOCK, MAX_ENCODED, MAX_INDEXED_SUBBLOCK, MAX_RECORDS, PREFIX,
+    RAW, RECORD, block_sha256, decode_exponents, decode_lanes, directory_hash, fields, hex_digest,
     subblock_bytes,
 };
 
@@ -128,7 +128,6 @@ pub(super) struct Index {
     pub(super) dtype: Dtype,
     pub(super) len: usize,
     pub(super) indexed: bool,
-    pub(super) dense: bool,
     pub(super) records: Vec<Record>,
 }
 
@@ -159,7 +158,7 @@ impl Index {
         let max_subblock = if header.dense {
             MAX_DENSE_SUBBLOCK
         } else {
-            4 * MIN_SUBBLOCK
+            MAX_INDEXED_SUBBLOCK
         };
         for entry in directory.chunks_exact(width) {
             let mode = entry[0];
@@ -202,7 +201,6 @@ impl Index {
             dtype: header.dtype,
             len: header.len,
             indexed: header.indexed,
-            dense: header.dense,
             records,
         })
     }
