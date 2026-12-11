@@ -40,7 +40,7 @@ pub(super) const MAX_ENCODED: usize = MAX_BLOCK + HEADER + INDEXED_RECORD * MAX_
 const RAW: u8 = 0;
 const RAW_RESIDUAL: u8 = 2;
 const EXPONENT: u8 = 3;
-const F16_STRONG_OFFER_MIN_SAVING: usize = 224;
+const F16_STRONG_OFFER_MIN_SAVING: usize = 32;
 
 fn subblock_bytes(len: usize) -> usize {
     match len {
@@ -193,13 +193,13 @@ fn compact_lanes(
         if chunk.len() >= 128 && (dtype == Dtype::Bf16 || half < payload.len()) {
             let (high, low) = split_lanes(chunk, dtype, &mut lanes);
             // Keep the strong f16 offer restricted to records that already
-            // store a raw residual. Higher bf16 offers recover the density.
+            // store a raw residual. BF16 uses the two-plane offer below.
             let offers: &[(i32, u32)] = if dtype == Dtype::Bf16 {
-                &[(15, 0), (18, 5)]
+                &[]
             } else if record.mode == RAW_RESIDUAL {
-                &[(1, 0), (3, 0), (6, 0), (12, 5)]
+                &[(1, 0), (3, 0), (6, 0), (6, 5), (12, 7)]
             } else {
-                &[(1, 0), (3, 0), (6, 0)]
+                &[(1, 0), (3, 0), (6, 0), (6, 5)]
             };
             let mut limit = payload.len().saturating_sub(half);
             let capacity = zstd::zstd_safe::compress_bound(high.len());
@@ -431,10 +431,19 @@ pub(super) fn decode(packed: &[u8], jobs: usize) -> Result<(TensorDType, Vec<u8>
     let header = Header::parse(prefix, packed.len() as u64)?;
     let directory = &packed[HEADER..HEADER + header.directory_len()];
     let index = Index::parse(header, prefix, directory, packed.len() as u64, None)?;
-    let mut raw = vec![0; index.len];
     let jobs = jobs
         .min(index.len.div_ceil(MIN_PARALLEL_BYTES))
         .min(index.records.len());
+    if jobs <= 1 && index.indexed {
+        let mut raw = Vec::with_capacity(index.len / 2);
+        index.append_indexed_records(packed, &mut raw)?;
+        debug_assert_eq!(raw.len() * 2, index.len);
+        return Ok((
+            index.dtype.tensor().expect("native dtype was validated"),
+            raw.into_flattened(),
+        ));
+    }
+    let mut raw = vec![0; index.len];
     if jobs <= 1 {
         index.decode_records(packed, &index.records, &mut raw)?;
     } else {
@@ -671,7 +680,7 @@ mod tests {
     #[test]
     fn high_lane_pass_rewrites_only_the_smaller_record() {
         let word_count = MIN_SUBBLOCK / 2;
-        for expected_mode in [RAW_RESIDUAL, 1] {
+        for (dtype, expected_mode) in [(Dtype::F16, RAW_RESIDUAL), (Dtype::Bf16, 1)] {
             let mut state = 0x2260_f16a_u32;
             let mut raw: Vec<_> = (0..word_count)
                 .flat_map(|_| {
@@ -683,17 +692,22 @@ mod tests {
                     } else {
                         0
                     };
-                    (0x7d00_u16 | u16::from(low)).rotate_right(1).to_le_bytes()
+                    let word = 0x7d00_u16 | u16::from(low);
+                    if dtype == Dtype::Bf16 {
+                        word.rotate_right(1).to_le_bytes()
+                    } else {
+                        word.to_le_bytes()
+                    }
                 })
                 .collect();
             raw.extend_from_slice(&[0x01, 0x80, 0x23, 0x45]);
 
-            let mut writer = IndexedWriter::new(Dtype::Bf16, raw.len(), 2, false);
+            let mut writer = IndexedWriter::new(dtype, raw.len(), 2, false);
             writer.push_hashed(RAW, MIN_SUBBLOCK, &raw[..MIN_SUBBLOCK]);
             writer.push_hashed(RAW, raw.len() - MIN_SUBBLOCK, &raw[MIN_SUBBLOCK..]);
             let original = writer.finish();
             let original_index = test_index(&original.0);
-            let (packed, root) = compact_lanes(&raw, Dtype::Bf16, original.clone()).unwrap();
+            let (packed, root) = compact_lanes(&raw, dtype, original.clone()).unwrap();
             let index = test_index(&packed);
 
             assert!(packed.len() < original.0.len());
@@ -704,7 +718,7 @@ mod tests {
             assert_eq!(index.records[1].sha, original_index.records[1].sha);
             assert_eq!(
                 decode(&packed, 1).unwrap(),
-                (TensorDType::BF16, raw.clone())
+                (dtype.tensor().unwrap(), raw.clone())
             );
 
             let mut reader =

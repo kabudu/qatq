@@ -202,6 +202,46 @@ fn decode_lanes(
     Ok(())
 }
 
+fn append_decoded_lanes(
+    mode: u8,
+    body: &[u8],
+    dtype: Dtype,
+    len: usize,
+    scratch: &mut Vec<u8>,
+    output: &mut Vec<[u8; 2]>,
+) -> Result<(), String> {
+    let half = len / 2;
+    let (high, low) = match mode {
+        1 if !body.is_empty() && body.len() < len => {
+            if scratch.len() < len {
+                scratch.resize(len, 0);
+            }
+            let planes = &mut scratch[..len];
+            decode_frame(body, planes)?;
+            (&*planes).split_at(half)
+        }
+        2 if body.len() > half && body.len() < len => {
+            if scratch.len() < half {
+                scratch.resize(half, 0);
+            }
+            let (low, frame) = body.split_at(half);
+            let high = &mut scratch[..half];
+            decode_frame(frame, high)?;
+            (&*high, low)
+        }
+        _ => return Err("invalid native tensor representation".into()),
+    };
+    let lanes = low.iter().copied().zip(high.iter().copied());
+    if dtype == Dtype::Bf16 {
+        output.extend(
+            lanes.map(|(lo, hi)| u16::from_le_bytes([lo, hi]).rotate_right(1).to_le_bytes()),
+        );
+    } else {
+        output.extend(lanes.map(|(lo, hi)| [lo, hi]));
+    }
+    Ok(())
+}
+
 pub(super) fn run(args: &[&str]) -> Result<(), String> {
     let (bytes, output, digest) = match args {
         ["encode", kind @ ("f16" | "bf16"), input, output, flags @ ..] => {

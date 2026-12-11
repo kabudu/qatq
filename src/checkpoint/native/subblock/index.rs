@@ -52,6 +52,26 @@ impl Record {
         Ok(())
     }
 
+    fn append_payload(
+        &self,
+        encoded: &[u8],
+        dtype: Dtype,
+        scratch: &mut Vec<u8>,
+        output: &mut Vec<[u8; 2]>,
+    ) -> Result<(), String> {
+        let len = self.raw.len();
+        match self.mode {
+            RAW => output.extend_from_slice(encoded.as_chunks::<2>().0),
+            EXPONENT => {
+                let start = output.len();
+                output.resize(start + len / 2, [0; 2]);
+                decode_exponents(encoded, dtype, output[start..].as_flattened_mut())?;
+            }
+            mode => super::super::append_decoded_lanes(mode, encoded, dtype, len, scratch, output)?,
+        }
+        Ok(())
+    }
+
     pub(super) fn verify_payload(&self, payload: &[u8]) -> Result<(), String> {
         if <[u8; DIGEST]>::from(Sha256::digest(payload)) != self.sha {
             return Err("native sub-block payload digest mismatch".into());
@@ -213,6 +233,40 @@ impl Index {
         let first = self.records.partition_point(|r| r.raw.end <= raw.start);
         let end = self.records.partition_point(|r| r.raw.start < raw.end);
         Ok((raw, &self.records[first..end]))
+    }
+
+    pub(super) fn append_indexed_records(
+        &self,
+        packed: &[u8],
+        output: &mut Vec<[u8; 2]>,
+    ) -> Result<(), String> {
+        debug_assert!(self.indexed);
+        let mut scratch = Vec::new();
+        let records = &self.records[..];
+        #[cfg(all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon"
+        ))]
+        let records = {
+            let mut pairs = records.chunks_exact(2);
+            for pair in pairs.by_ref() {
+                let left = &packed[pair[0].offset..pair[0].offset + pair[0].len];
+                let right = &packed[pair[1].offset..pair[1].offset + pair[1].len];
+                if super::sha256_pair::hash_pair(left, right) != [pair[0].sha, pair[1].sha] {
+                    return Err("native sub-block payload digest mismatch".into());
+                }
+                pair[0].append_payload(left, self.dtype, &mut scratch, output)?;
+                pair[1].append_payload(right, self.dtype, &mut scratch, output)?;
+            }
+            pairs.remainder()
+        };
+        for record in records {
+            let payload = &packed[record.offset..record.offset + record.len];
+            record.verify_payload(payload)?;
+            record.append_payload(payload, self.dtype, &mut scratch, output)?;
+        }
+        Ok(())
     }
 
     pub(super) fn decode_records(
