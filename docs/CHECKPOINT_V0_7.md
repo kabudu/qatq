@@ -538,9 +538,12 @@ The prototype adds `--dense-indexed-sub-blocks` to
 `checkpoint::native::encode_dense_indexed_subblocks` to the Rust API.
 It tries doubling the independent
 sub-block size up to 32 KiB and selects that layout only when the complete
-artifact is at least 2% smaller. After selecting record boundaries, it
-tries storing the residual byte plane raw and compressing the high plane
-separately. It keeps an alternative only if it shrinks the record.
+artifact is at least 2% smaller before the lane pass. The encoder tries
+storing the residual plane raw and compressing the high plane separately.
+For bf16 it also tries compressing both planes in one frame. It keeps an
+alternative only when it shrinks the record. If lane compaction makes an
+eligible regular f16 layout as small as the larger-record layout, it keeps
+the regular boundaries.
 It uses the same authenticated directory and per-payload SHA-256 hashes.
 Existing readers can open outputs whose
 records fit the previous 16 KiB limit. An artifact containing larger
@@ -568,17 +571,15 @@ restored every tested byte exactly. The separately tried shared Zstd
 dictionary saved less than 0.4% in its screening runs after dictionary
 overhead. [Held-out GGUF](https://huggingface.co/ggml-org/models-moved/blob/aa8fd9b9b46c50f05dd4eac3ba4ea456e5cdafaa/tinyllamas/stories15M-q4_0.gguf)
 
-The tuned high-plane pass saved 5.0008% on the same ten workloads, a
-206-byte margin over the storage target. Cold reads still made 5,592
-requests and fetched 48.64% more bytes in aggregate. Full restores
-matched the original bytes. Restoring the raw-residual mode in place
-preserved the encoded artifacts and reduced Qwen f16 tensor restore
-time. In a 100-round follow-up against v0.7.5, that workload took 1.37%
-longer with one worker and 2.96% longer with four workers across
-artifacts. The four-worker confidence interval extended to 4.84% and
-the preceding ten-capture run measured a 4.24% slowdown on that case.
-The geometric mean of per-workload median encode-time ratios was
-23.15× the v0.7.5 indexed encode time.
+The revised offers saved 5.0117% on the same ten workloads. Cold reads
+still made 5,592 requests and fetched 48.52% more bytes in aggregate.
+Full restores matched the original bytes. In the 48-round comparison
+with longer timed batches, Qwen f16 tensors took 0.04% longer with one
+worker and 3.11% longer with four workers across artifacts. The
+four-worker confidence interval extended to 6.40%. A separate 120-round
+recheck measured a 1.23% four-worker slowdown. A six-round cost check
+measured a 30.43× geometric mean encode-time ratio over v0.7.5 across
+the ten workloads.
 This branch remains experimental and its larger-record format may change.
 
 ## Parallel packing and restore
