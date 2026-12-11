@@ -195,17 +195,7 @@ fn compact_lanes(
             // Keep the strong f16 offer restricted to records that already
             // store a raw residual. Higher bf16 offers recover the density.
             let offers: &[(i32, u32)] = if dtype == Dtype::Bf16 {
-                &[
-                    (1, 0),
-                    (3, 0),
-                    (6, 0),
-                    (9, 0),
-                    (12, 0),
-                    (15, 0),
-                    (18, 0),
-                    (18, 4),
-                    (18, 5),
-                ]
+                &[(15, 0), (18, 5)]
             } else if record.mode == RAW_RESIDUAL {
                 &[(1, 0), (3, 0), (6, 0), (12, 5)]
             } else {
@@ -248,14 +238,9 @@ fn compact_lanes(
                 } else {
                     body.len()
                 } - 1;
-                let whole = [6, 12, 18]
-                    .into_iter()
-                    .filter_map(|level| {
-                        crate::fast_paths::zstd_compress_planes_flushed_bounded(
-                            &lanes, half, 2, level, limit,
-                        )
-                    })
-                    .min_by_key(Vec::len);
+                let whole = crate::fast_paths::zstd_compress_planes_flushed_bounded(
+                    &lanes, half, 2, 18, limit,
+                );
                 if let Some(frame) = whole {
                     writer.push_hashed(1, chunk.len(), &frame);
                     continue;

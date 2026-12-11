@@ -571,15 +571,14 @@ restored every tested byte exactly. The separately tried shared Zstd
 dictionary saved less than 0.4% in its screening runs after dictionary
 overhead. [Held-out GGUF](https://huggingface.co/ggml-org/models-moved/blob/aa8fd9b9b46c50f05dd4eac3ba4ea456e5cdafaa/tinyllamas/stories15M-q4_0.gguf)
 
-The revised offers saved 5.0117% on the same ten workloads. Cold reads
-still made 5,592 requests and fetched 48.52% more bytes in aggregate.
-Full restores matched the original bytes. In the 48-round comparison
-with longer timed batches, Qwen f16 tensors took 0.04% longer with one
-worker and 3.11% longer with four workers across artifacts. The
-four-worker confidence interval extended to 6.40%. A separate 120-round
-recheck measured a 1.23% four-worker slowdown. A six-round cost check
-measured a 30.43× geometric mean encode-time ratio over v0.7.5 across
-the ten workloads.
+The reduced bf16 search saved 5.0026% on the same ten workloads. Cold
+reads still made 5,592 requests and fetched 48.52% more bytes in
+aggregate. Full restores matched the original bytes. In the 36-round
+comparison, Qwen f16 tensors took 0.50% longer with one worker and
+2.87% longer with four workers across artifacts. The four-worker
+confidence interval extended to 5.14%. A six-round cost check measured
+a 20.07× geometric mean encode-time ratio over v0.7.5 across the ten
+workloads, down from 30.43× before reducing the search.
 This branch remains experimental and its larger-record format may change.
 
 ## Parallel packing and restore
