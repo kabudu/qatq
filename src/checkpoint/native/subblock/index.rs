@@ -5,9 +5,10 @@ use std::ops::Range;
 use sha2::{Digest, Sha256};
 
 use super::{
-    DIGEST, Dtype, EXPONENT, HEADER, INDEXED_MAGIC, INDEXED_RECORD, LENGTH_BITS, LENGTH_MASK,
-    MAGIC, MAX_ENCODED, MAX_RECORDS, MIN_SUBBLOCK, PREFIX, RAW, RECORD, block_sha256,
-    decode_exponents, decode_lanes, directory_hash, fields, hex_digest, subblock_bytes,
+    DENSE_MAGIC, DIGEST, Dtype, EXPONENT, HEADER, INDEXED_MAGIC, INDEXED_RECORD, LENGTH_BITS,
+    LENGTH_MASK, MAGIC, MAX_DENSE_SUBBLOCK, MAX_ENCODED, MAX_INDEXED_SUBBLOCK, MAX_RECORDS, PREFIX,
+    RAW, RECORD, block_sha256, decode_exponents, decode_lanes, directory_hash, fields, hex_digest,
+    subblock_bytes,
 };
 
 pub(super) struct Record {
@@ -51,6 +52,30 @@ impl Record {
         Ok(())
     }
 
+    fn append_payload(
+        &self,
+        encoded: &[u8],
+        dtype: Dtype,
+        scratch: &mut Vec<u8>,
+        output: &mut Vec<[u8; 2]>,
+    ) -> Result<(), String> {
+        let len = self.raw.len();
+        match self.mode {
+            RAW => {
+                let (words, remainder) = encoded.as_chunks::<2>();
+                debug_assert!(remainder.is_empty());
+                output.extend_from_slice(words);
+            }
+            EXPONENT => {
+                let start = output.len();
+                output.resize(start + len / 2, [0; 2]);
+                decode_exponents(encoded, dtype, output[start..].as_flattened_mut())?;
+            }
+            mode => super::super::append_decoded_lanes(mode, encoded, dtype, len, scratch, output)?,
+        }
+        Ok(())
+    }
+
     pub(super) fn verify_payload(&self, payload: &[u8]) -> Result<(), String> {
         if <[u8; DIGEST]>::from(Sha256::digest(payload)) != self.sha {
             return Err("native sub-block payload digest mismatch".into());
@@ -71,6 +96,7 @@ pub(super) struct Header {
     len: usize,
     count: usize,
     indexed: bool,
+    dense: bool,
 }
 
 impl Header {
@@ -78,9 +104,10 @@ impl Header {
         if !(HEADER as u64..=MAX_ENCODED as u64).contains(&encoded_len) {
             return Err("invalid native sub-block encoded length".into());
         }
-        let indexed = match &header[..8] {
-            magic if magic == MAGIC => false,
-            magic if magic == INDEXED_MAGIC => true,
+        let (indexed, dense) = match &header[..8] {
+            magic if magic == MAGIC => (false, false),
+            magic if magic == INDEXED_MAGIC => (true, false),
+            magic if magic == DENSE_MAGIC => (true, true),
             _ => return Err("invalid native sub-block header".into()),
         };
         let dtype = super::super::read_dtype(header[8])?;
@@ -104,6 +131,7 @@ impl Header {
             len,
             count,
             indexed,
+            dense,
         };
         if (HEADER + parsed.directory_len()) as u64 >= encoded_len {
             return Err("truncated native sub-block directory".into());
@@ -151,6 +179,11 @@ impl Index {
         let mut raw_offset = 0;
         let subblock = subblock_bytes(header.len);
         let (_, _, exponent_shift) = fields(header.dtype);
+        let max_subblock = if header.dense {
+            MAX_DENSE_SUBBLOCK
+        } else {
+            MAX_INDEXED_SUBBLOCK
+        };
         for entry in directory.chunks_exact(width) {
             let mode = entry[0];
             let size = u16::from_le_bytes([entry[1], entry[2]]) as usize;
@@ -164,7 +197,7 @@ impl Index {
             };
             let raw_end = raw_offset + raw_len;
             if raw_len == 0
-                || raw_len > 4 * MIN_SUBBLOCK
+                || raw_len > max_subblock
                 || !raw_len.is_multiple_of(2)
                 || raw_end > header.len
                 || !(1..=raw_len).contains(&size)
@@ -204,6 +237,40 @@ impl Index {
         let first = self.records.partition_point(|r| r.raw.end <= raw.start);
         let end = self.records.partition_point(|r| r.raw.start < raw.end);
         Ok((raw, &self.records[first..end]))
+    }
+
+    pub(super) fn append_indexed_records(
+        &self,
+        packed: &[u8],
+        output: &mut Vec<[u8; 2]>,
+    ) -> Result<(), String> {
+        debug_assert!(self.indexed);
+        let mut scratch = Vec::new();
+        let records = &self.records[..];
+        #[cfg(all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon"
+        ))]
+        let records = {
+            let mut pairs = records.chunks_exact(2);
+            for pair in pairs.by_ref() {
+                let left = &packed[pair[0].offset..pair[0].offset + pair[0].len];
+                let right = &packed[pair[1].offset..pair[1].offset + pair[1].len];
+                if super::sha256_pair::hash_pair(left, right) != [pair[0].sha, pair[1].sha] {
+                    return Err("native sub-block payload digest mismatch".into());
+                }
+                pair[0].append_payload(left, self.dtype, &mut scratch, output)?;
+                pair[1].append_payload(right, self.dtype, &mut scratch, output)?;
+            }
+            pairs.remainder()
+        };
+        for record in records {
+            let payload = &packed[record.offset..record.offset + record.len];
+            record.verify_payload(payload)?;
+            record.append_payload(payload, self.dtype, &mut scratch, output)?;
+        }
+        Ok(())
     }
 
     pub(super) fn decode_records(
@@ -257,11 +324,11 @@ pub(super) struct IndexedWriter {
 }
 
 impl IndexedWriter {
-    pub(super) fn new(dtype: Dtype, raw_len: usize, count: usize) -> Self {
+    pub(super) fn new(dtype: Dtype, raw_len: usize, count: usize, dense: bool) -> Self {
         let body = HEADER + count * INDEXED_RECORD;
         let mut bytes = Vec::with_capacity(body + raw_len);
         bytes.resize(body, 0);
-        bytes[..8].copy_from_slice(INDEXED_MAGIC);
+        bytes[..8].copy_from_slice(if dense { DENSE_MAGIC } else { INDEXED_MAGIC });
         bytes[8] = dtype.id();
         let length = raw_len as u32 | ((count as u32) << LENGTH_BITS);
         bytes[9..PREFIX].copy_from_slice(&length.to_le_bytes());

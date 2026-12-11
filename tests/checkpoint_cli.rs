@@ -1417,7 +1417,11 @@ fn native_export_and_parallel_decode_preserve_exact_values_and_atomic_failure() 
         .flat_map(u16::to_le_bytes)
         .collect();
     for dtype in ["f16", "bf16"] {
-        for flag in ["--sub-blocks", "--indexed-sub-blocks"] {
+        for flag in [
+            "--sub-blocks",
+            "--indexed-sub-blocks",
+            "--dense-indexed-sub-blocks",
+        ] {
             let f = Fixture::new();
             f.put("tensor.raw", &raw);
             let root = pass(f.run(&["native", "encode", dtype, "tensor.raw", "source", flag]));

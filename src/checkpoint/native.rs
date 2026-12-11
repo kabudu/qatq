@@ -4,12 +4,15 @@ use std::{io::Write, path::Path};
 
 use super::{Dtype, MAX_BLOCK, block_sha256, open_regular, read_bounded, write_staged};
 use crate::fast_paths::{
-    transpose_u16_le_rot1_planes, transpose_u16_le_to_be_plane_slices, untranspose_u16_le_into,
-    zstd_compress, zstd_compress_planes_flushed_bounded, zstd_decompress_into, zstd_frame_matches,
+    transpose_u16_le_rot1_planes, transpose_u16_le_to_be_plane_slices,
+    untranspose_u16_le_from_tail, untranspose_u16_le_into, zstd_compress,
+    zstd_compress_planes_flushed_bounded, zstd_decompress_into, zstd_frame_matches,
 };
 
 mod subblock;
-pub use subblock::{SubblockReader, encode_indexed_subblocks, encode_subblocks};
+pub use subblock::{
+    SubblockReader, encode_dense_indexed_subblocks, encode_indexed_subblocks, encode_subblocks,
+};
 
 const MAGIC: &[u8; 8] = b"QATQNT16";
 const HEADER: usize = 8 + 1 + 1 + 4 + 32;
@@ -68,13 +71,7 @@ fn compress_lanes(
     lanes: &mut Vec<u8>,
 ) -> Result<Option<(u8, Vec<u8>)>, String> {
     let count = raw.len() / 2;
-    lanes.resize(raw.len(), 0);
-    let (high, low) = lanes.split_at_mut(count);
-    if dtype == Dtype::Bf16 {
-        transpose_u16_le_rot1_planes(raw, high, low);
-    } else {
-        transpose_u16_le_to_be_plane_slices(raw, high, low);
-    }
+    let (high, low) = split_lanes(raw, dtype, lanes);
 
     // Spread a fixed sample over the block. A near-uniform residual lane can
     // be stored directly, saving compression work on half the bytes.
@@ -101,6 +98,17 @@ fn compress_lanes(
         zstd_compress_planes_flushed_bounded(lanes, count, 2, 1, raw.len() - 1)
             .map(|encoded| (1, encoded)),
     )
+}
+
+fn split_lanes<'a>(raw: &[u8], dtype: Dtype, lanes: &'a mut Vec<u8>) -> (&'a [u8], &'a [u8]) {
+    lanes.resize(raw.len(), 0);
+    let (high, low) = lanes.split_at_mut(raw.len() / 2);
+    if dtype == Dtype::Bf16 {
+        transpose_u16_le_rot1_planes(raw, high, low);
+    } else {
+        transpose_u16_le_to_be_plane_slices(raw, high, low);
+    }
+    (high, low)
 }
 
 fn decode_frame(encoded: &[u8], out: &mut [u8]) -> Result<(), String> {
@@ -137,7 +145,10 @@ pub fn decode_block_with_jobs(
     if !(1..=super::parallel::MAX_JOBS).contains(&jobs) {
         return Err("checkpoint --jobs must be between 1 and 16".into());
     }
-    if packed.starts_with(subblock::MAGIC) || packed.starts_with(subblock::INDEXED_MAGIC) {
+    if packed.starts_with(subblock::MAGIC)
+        || packed.starts_with(subblock::INDEXED_MAGIC)
+        || packed.starts_with(subblock::DENSE_MAGIC)
+    {
         return subblock::decode(packed, jobs);
     }
     if packed.len() < HEADER || &packed[..8] != MAGIC {
@@ -169,27 +180,66 @@ fn decode_lanes(
     out: &mut [u8],
 ) -> Result<(), String> {
     let len = out.len();
-    let (high, low): (&[u8], &[u8]) = match mode {
+    debug_assert!(len.is_multiple_of(2));
+    let rot1 = dtype == Dtype::Bf16;
+    match mode {
         1 if !body.is_empty() && body.len() < len => {
             if scratch.len() < len {
                 scratch.resize(len, 0);
             }
             let lanes = &mut scratch[..len];
             decode_frame(body, lanes)?;
-            lanes.split_at(len / 2)
+            let (high, low) = lanes.split_at(len / 2);
+            untranspose_u16_le_into(high, low, rot1, out);
         }
         2 if body.len() > len / 2 && body.len() < len => {
             let (low, compressed) = body.split_at(len / 2);
-            if scratch.len() < len / 2 {
-                scratch.resize(len / 2, 0);
+            decode_frame(compressed, &mut out[len / 2..])?;
+            untranspose_u16_le_from_tail(low, rot1, out);
+        }
+        _ => return Err("invalid native tensor representation".into()),
+    }
+    Ok(())
+}
+
+fn append_decoded_lanes(
+    mode: u8,
+    body: &[u8],
+    dtype: Dtype,
+    len: usize,
+    scratch: &mut Vec<u8>,
+    output: &mut Vec<[u8; 2]>,
+) -> Result<(), String> {
+    debug_assert!(len.is_multiple_of(2));
+    let half = len / 2;
+    let (high, low) = match mode {
+        1 if !body.is_empty() && body.len() < len => {
+            if scratch.len() < len {
+                scratch.resize(len, 0);
             }
-            let high = &mut scratch[..len / 2];
-            decode_frame(compressed, high)?;
-            (high, low)
+            let planes = &mut scratch[..len];
+            decode_frame(body, planes)?;
+            (&*planes).split_at(half)
+        }
+        2 if body.len() > half && body.len() < len => {
+            if scratch.len() < half {
+                scratch.resize(half, 0);
+            }
+            let (low, frame) = body.split_at(half);
+            let high = &mut scratch[..half];
+            decode_frame(frame, high)?;
+            (&*high, low)
         }
         _ => return Err("invalid native tensor representation".into()),
     };
-    untranspose_u16_le_into(high, low, dtype == Dtype::Bf16, out);
+    let lanes = low.iter().copied().zip(high.iter().copied());
+    if dtype == Dtype::Bf16 {
+        output.extend(
+            lanes.map(|(lo, hi)| u16::from_le_bytes([lo, hi]).rotate_right(1).to_le_bytes()),
+        );
+    } else {
+        output.extend(lanes.map(|(lo, hi)| [lo, hi]));
+    }
     Ok(())
 }
 
@@ -212,9 +262,13 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
                     let (bytes, root) = encode_indexed_subblocks(&raw, dtype)?;
                     (bytes, output, Some(root))
                 }
+                ["--dense-indexed-sub-blocks"] => {
+                    let (bytes, root) = encode_dense_indexed_subblocks(&raw, dtype)?;
+                    (bytes, output, Some(root))
+                }
                 _ => {
                     return Err(
-                        "expected optional --sub-blocks or --indexed-sub-blocks flag".into(),
+                        "expected optional --sub-blocks, --indexed-sub-blocks or --dense-indexed-sub-blocks flag".into(),
                     );
                 }
             }

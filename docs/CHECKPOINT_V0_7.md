@@ -531,6 +531,59 @@ experimental shared exponent codebook won the size selection on only
 15 sub-blocks across all eight cases and missed the restore gate. The
 indexed format uses the established independent coding modes.
 
+### Dense indexed research prototype
+
+The prototype adds `--dense-indexed-sub-blocks` to
+`qatq checkpoint native encode` and
+`checkpoint::native::encode_dense_indexed_subblocks` to the Rust API.
+It tries doubling the independent
+sub-block size up to 32 KiB and selects that layout only when the complete
+artifact is at least 2% smaller before the lane pass. The f16 lane pass
+tries storing the residual plane raw and compressing the high plane with
+Zstd. The bf16 lane pass tries compressing both planes in one frame.
+It keeps an alternative when it saves the required bytes for that offer.
+If lane compaction makes an eligible regular f16 layout as small as the
+larger-record layout, it keeps the regular boundaries. Serial indexed
+restores append authenticated decoded words to the result buffer.
+It uses the same authenticated directory and per-payload SHA-256 hashes.
+Existing readers can open outputs whose
+records fit the previous 16 KiB limit. An artifact containing larger
+records has the `QATQND16` magic and requires a decoder from this branch.
+Keep the returned root with its encoded artifact. A compressor upgrade
+can change the selected layout, payload bytes and root.
+The ordinary indexed encoder remains the recommended format for range reads.
+
+```sh
+root=$(qatq checkpoint native encode bf16 tensor.bf16le tensor.qatq --dense-indexed-sub-blocks)
+qatq checkpoint native decode tensor.qatq restored.bf16le --jobs 4
+cmp tensor.bf16le restored.bf16le
+qatq checkpoint native range tensor.qatq "$root" 32 64 selected.bf16le
+```
+
+The first larger-record prototype missed its promotion gates on Apple M4.
+Two runs of 36
+interleaved trials per case covered the eight v0.7.5 workloads and two
+held-out TinyStories 15M captures. The prototype saved 2.92% in aggregate
+against v0.7.5 indexed sub-blocks in both runs. The largest median
+full-restore slowdowns across both runs were 7.41% at one worker and
+7.98% at four concurrent workers across artifacts. Cold 32-value requests
+stayed at three reads, but fetched 1.16% to 69.89% more bytes. Both formats
+restored every tested byte exactly. The separately tried shared Zstd
+dictionary saved less than 0.4% in its screening runs after dictionary
+overhead. [Held-out GGUF](https://huggingface.co/ggml-org/models-moved/blob/aa8fd9b9b46c50f05dd4eac3ba4ea456e5cdafaa/tinyllamas/stories15M-q4_0.gguf)
+
+The append-restore prototype saved 5.03% in aggregate on the same ten
+workloads. In 48 interleaved comparisons per workload and worker count
+on Apple M4, the median full restore took 0.72% to 25.16% less time than
+v0.7.5 at matched one and four workers across artifacts. The largest
+upper 95% confidence bound was 0.42% slower, on Qwen f16 tensors with
+four workers. All 1,864 whole and narrow restores were byte-exact.
+Cold 32-value reads made the same 5,592 requests and fetched 48.60%
+more bytes in aggregate. Dense encoding is intended for offline,
+write-once use. In six paired trials per capture, the dense encoder
+measured a 15.13× geometric mean encode-time ratio against v0.7.5.
+This branch remains experimental and its larger-record format may change.
+
 ## Parallel packing and restore
 
 For a local checkpoint store, add `--jobs` after the output path to process
