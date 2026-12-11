@@ -4,6 +4,20 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+## 0.7.6 - 2026-12-11
+
+### Added
+
+- Add opt-in dense indexed encoding for native f16 and bf16 checkpoints with `--dense-indexed-sub-blocks`. See the [checkpoint guide](docs/CHECKPOINT_V0_7.md#dense-indexed-research-prototype) for compatibility and read-cost tradeoffs.
+
+### Changed
+
+- Append authenticated words directly to the serial indexed restore buffer, avoiding zero-filling the result before decoding.
+
+### Security
+
+- Isolate macOS signing credentials from the release build process.
+
 ## 0.7.5 - 2026-12-10
 
 ### Added
