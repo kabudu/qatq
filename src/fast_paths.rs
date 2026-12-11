@@ -478,19 +478,35 @@ pub fn untranspose_be_planes_to_u16_le(p0: &[u8], p1: &[u8], rot1: bool) -> Vec<
 }
 
 pub(crate) fn untranspose_u16_le_into(p0: &[u8], p1: &[u8], rot1: bool, out: &mut [u8]) {
-    let n = p0.len();
-    assert_eq!(p1.len(), n);
+    interleave_u16_le(Some(p0), p1, rot1, out);
+}
+
+/// Repack a low plane and a high plane already decoded into the output tail.
+#[cfg(feature = "checkpoint")]
+pub(crate) fn untranspose_u16_le_from_tail(low: &[u8], rot1: bool, out: &mut [u8]) {
+    interleave_u16_le(None, low, rot1, out);
+}
+
+fn interleave_u16_le(high: Option<&[u8]>, low: &[u8], rot1: bool, out: &mut [u8]) {
+    let n = low.len();
     assert_eq!(out.len(), n * 2);
+    if let Some(plane) = high {
+        assert_eq!(plane.len(), n);
+    }
     let mut i = 0_usize;
 
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    // SAFETY: Each iteration reads 16 bytes from planes of length n and
+    // writes 32 bytes into the 2*n-byte output. For an in-place high plane,
+    // we load the current high bytes before writing. The store ends at
+    // 2*(i+16), no later than the unread high plane at n+i+16.
     unsafe {
         use std::arch::aarch64::{
             uint8x16x2_t, vld1q_u8, vorrq_u8, vshlq_n_u8, vshrq_n_u8, vst2q_u8,
         };
-        let s0 = p0.as_ptr();
-        let s1 = p1.as_ptr();
         let dst = out.as_mut_ptr();
+        let s0 = high.map_or(dst.add(n).cast_const(), <[u8]>::as_ptr);
+        let s1 = low.as_ptr();
         while i + 16 <= n {
             let v0 = vld1q_u8(s0.add(i));
             let v1 = vld1q_u8(s1.add(i));
@@ -508,16 +524,44 @@ pub(crate) fn untranspose_u16_le_into(p0: &[u8], p1: &[u8], rot1: bool, out: &mu
     }
 
     while i < n {
+        let hi = match high {
+            Some(plane) => plane[i],
+            None => out[n + i],
+        };
+        let lo = low[i];
         if rot1 {
-            let w = u16::from_be_bytes([p0[i], p1[i]]).rotate_right(1);
+            let w = u16::from_be_bytes([hi, lo]).rotate_right(1);
             let [lo, hi] = w.to_le_bytes();
             out[i * 2] = lo;
             out[i * 2 + 1] = hi;
         } else {
-            out[i * 2] = p1[i];
-            out[i * 2 + 1] = p0[i];
+            out[i * 2] = lo;
+            out[i * 2 + 1] = hi;
         }
         i += 1;
+    }
+}
+
+#[cfg(all(test, feature = "checkpoint"))]
+#[test]
+fn untranspose_from_tail_preserves_unread_plane_bytes() {
+    for n in [0, 1, 15, 16, 17, 31, 32, 33, 257] {
+        let high: Vec<_> = (0..n).map(|i| (19 * i + 7) as u8).collect();
+        let low: Vec<_> = (0..n).map(|i| (31 * i + 9) as u8).collect();
+        for rot1 in [false, true] {
+            let expected: Vec<_> = high
+                .iter()
+                .zip(&low)
+                .flat_map(|(&hi, &lo)| {
+                    let word = u16::from_be_bytes([hi, lo]);
+                    (if rot1 { word.rotate_right(1) } else { word }).to_le_bytes()
+                })
+                .collect();
+            let mut actual = vec![0; n * 2];
+            actual[n..].copy_from_slice(&high);
+            untranspose_u16_le_from_tail(&low, rot1, &mut actual);
+            assert_eq!(actual, expected, "length {n}, rotated {rot1}");
+        }
     }
 }
 

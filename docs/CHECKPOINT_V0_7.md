@@ -571,10 +571,14 @@ overhead. [Held-out GGUF](https://huggingface.co/ggml-org/models-moved/blob/aa8f
 The tuned high-plane pass saved 5.0008% on the same ten workloads, a
 206-byte margin over the storage target. Cold reads still made 5,592
 requests and fetched 48.64% more bytes in aggregate. Full restores
-matched the original bytes. An 80-round Qwen f16 tensor follow-up
-measured 2.74% more restore time with one worker and 7.90% more with
-four workers across artifacts. The geometric mean of per-workload
-median encode-time ratios was 23.15× the v0.7.5 indexed encode time.
+matched the original bytes. Restoring the raw-residual mode in place
+preserved the encoded artifacts and reduced Qwen f16 tensor restore
+time. In a 100-round follow-up against v0.7.5, that workload took 1.37%
+longer with one worker and 2.96% longer with four workers across
+artifacts. The four-worker confidence interval extended to 4.84% and
+the preceding ten-capture run measured a 4.24% slowdown on that case.
+The geometric mean of per-workload median encode-time ratios was
+23.15× the v0.7.5 indexed encode time.
 This branch remains experimental and its larger-record format may change.
 
 ## Parallel packing and restore

@@ -4,8 +4,9 @@ use std::{io::Write, path::Path};
 
 use super::{Dtype, MAX_BLOCK, block_sha256, open_regular, read_bounded, write_staged};
 use crate::fast_paths::{
-    transpose_u16_le_rot1_planes, transpose_u16_le_to_be_plane_slices, untranspose_u16_le_into,
-    zstd_compress, zstd_compress_planes_flushed_bounded, zstd_decompress_into, zstd_frame_matches,
+    transpose_u16_le_rot1_planes, transpose_u16_le_to_be_plane_slices,
+    untranspose_u16_le_from_tail, untranspose_u16_le_into, zstd_compress,
+    zstd_compress_planes_flushed_bounded, zstd_decompress_into, zstd_frame_matches,
 };
 
 mod subblock;
@@ -179,27 +180,25 @@ fn decode_lanes(
     out: &mut [u8],
 ) -> Result<(), String> {
     let len = out.len();
-    let (high, low): (&[u8], &[u8]) = match mode {
+    debug_assert!(len.is_multiple_of(2));
+    let rot1 = dtype == Dtype::Bf16;
+    match mode {
         1 if !body.is_empty() && body.len() < len => {
             if scratch.len() < len {
                 scratch.resize(len, 0);
             }
             let lanes = &mut scratch[..len];
             decode_frame(body, lanes)?;
-            lanes.split_at(len / 2)
+            let (high, low) = lanes.split_at(len / 2);
+            untranspose_u16_le_into(high, low, rot1, out);
         }
         2 if body.len() > len / 2 && body.len() < len => {
             let (low, compressed) = body.split_at(len / 2);
-            if scratch.len() < len / 2 {
-                scratch.resize(len / 2, 0);
-            }
-            let high = &mut scratch[..len / 2];
-            decode_frame(compressed, high)?;
-            (high, low)
+            decode_frame(compressed, &mut out[len / 2..])?;
+            untranspose_u16_le_from_tail(low, rot1, out);
         }
         _ => return Err("invalid native tensor representation".into()),
-    };
-    untranspose_u16_le_into(high, low, dtype == Dtype::Bf16, out);
+    }
     Ok(())
 }
 
