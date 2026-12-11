@@ -70,13 +70,7 @@ fn compress_lanes(
     lanes: &mut Vec<u8>,
 ) -> Result<Option<(u8, Vec<u8>)>, String> {
     let count = raw.len() / 2;
-    lanes.resize(raw.len(), 0);
-    let (high, low) = lanes.split_at_mut(count);
-    if dtype == Dtype::Bf16 {
-        transpose_u16_le_rot1_planes(raw, high, low);
-    } else {
-        transpose_u16_le_to_be_plane_slices(raw, high, low);
-    }
+    let (high, low) = split_lanes(raw, dtype, lanes);
 
     // Spread a fixed sample over the block. A near-uniform residual lane can
     // be stored directly, saving compression work on half the bytes.
@@ -103,6 +97,17 @@ fn compress_lanes(
         zstd_compress_planes_flushed_bounded(lanes, count, 2, 1, raw.len() - 1)
             .map(|encoded| (1, encoded)),
     )
+}
+
+fn split_lanes<'a>(raw: &[u8], dtype: Dtype, lanes: &'a mut Vec<u8>) -> (&'a [u8], &'a [u8]) {
+    lanes.resize(raw.len(), 0);
+    let (high, low) = lanes.split_at_mut(raw.len() / 2);
+    if dtype == Dtype::Bf16 {
+        transpose_u16_le_rot1_planes(raw, high, low);
+    } else {
+        transpose_u16_le_to_be_plane_slices(raw, high, low);
+    }
+    (high, low)
 }
 
 fn decode_frame(encoded: &[u8], out: &mut [u8]) -> Result<(), String> {

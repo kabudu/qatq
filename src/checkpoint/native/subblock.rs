@@ -13,7 +13,7 @@ mod index;
 mod sha256_pair;
 use index::{Header, Index, IndexedWriter, Record};
 
-use super::{Dtype, MAX_BLOCK, block_sha256, compress_lanes, decode_lanes};
+use super::{Dtype, MAX_BLOCK, block_sha256, compress_lanes, decode_lanes, split_lanes};
 use crate::{
     TensorDType,
     checkpoint::{archive::RangeRead, hex_digest, is_digest},
@@ -38,6 +38,7 @@ const LENGTH_BITS: u32 = 21;
 const LENGTH_MASK: u32 = (1 << LENGTH_BITS) - 1;
 pub(super) const MAX_ENCODED: usize = MAX_BLOCK + HEADER + INDEXED_RECORD * MAX_RECORDS;
 const RAW: u8 = 0;
+const RAW_RESIDUAL: u8 = 2;
 const EXPONENT: u8 = 3;
 
 fn subblock_bytes(len: usize) -> usize {
@@ -96,8 +97,9 @@ pub fn encode_indexed_subblocks(
     encode_indexed(raw, dtype, subblock_bytes(raw.len()), false)
 }
 
-/// Try larger independently decodable sub-blocks, keeping the regular indexed
-/// artifact unless the larger groups reduce serialized size by at least 2%.
+/// Try larger independently decodable sub-blocks and compact high lanes.
+/// Keep the regular record boundaries unless larger groups reduce serialized
+/// size by at least 2% before the high-lane pass.
 /// Returns the artifact and its directory SHA-256 for verified positional reads.
 /// Larger records may increase bytes fetched by a narrow read.
 ///
@@ -112,7 +114,7 @@ pub fn encode_dense_indexed_subblocks(
     let size = subblock_bytes(raw.len());
     let regular = encode_indexed(raw, dtype, size, false)?;
     if raw.len() <= size {
-        return Ok(regular);
+        return compact_high_lanes(raw, dtype, regular);
     }
     let dense_size = size * 2;
     let mut writer = IndexedWriter::new(
@@ -144,11 +146,78 @@ pub fn encode_dense_indexed_subblocks(
     let dense = writer.finish();
     // A whole group takes more bytes to fetch for a narrow selection. Require a
     // material size improvement before choosing it.
-    if dense.0.len() * 100 <= regular.0.len() * 98 {
-        Ok(dense)
+    let selected = if dense.0.len() * 100 <= regular.0.len() * 98 {
+        dense
     } else {
-        Ok(regular)
+        regular
+    };
+    compact_high_lanes(raw, dtype, selected)
+}
+
+fn compact_high_lanes(
+    raw: &[u8],
+    dtype: Dtype,
+    selected: (Vec<u8>, String),
+) -> Result<(Vec<u8>, String), String> {
+    let packed = &selected.0;
+    let header = Header::parse(&packed[..HEADER], packed.len() as u64)?;
+    let directory = &packed[HEADER..HEADER + header.directory_len()];
+    let index = Index::parse(
+        header,
+        &packed[..HEADER],
+        directory,
+        packed.len() as u64,
+        None,
+    )?;
+    let mut compressor = zstd::bulk::Compressor::new(1).map_err(|err| err.to_string())?;
+    let mut writer = IndexedWriter::new(
+        dtype,
+        raw.len(),
+        index.records.len(),
+        packed.starts_with(DENSE_MAGIC),
+    );
+    let mut lanes = Vec::new();
+    let mut frame = Vec::new();
+    let mut best_frame = Vec::new();
+    let mut body = Vec::new();
+    for record in index.records {
+        let chunk = &raw[record.raw];
+        let payload = &packed[record.offset..record.offset + record.len];
+        if chunk.len() >= 128 && chunk.len() / 2 < payload.len() {
+            let (high, low) = split_lanes(chunk, dtype, &mut lanes);
+            // Keep the high-level search for bf16 and existing raw residuals.
+            // Converting an f16 residual at the higher levels slowed restores.
+            let levels: &[i32] = if dtype == Dtype::Bf16 || record.mode == RAW_RESIDUAL {
+                &[1, 3, 6, 9, 12]
+            } else {
+                &[1, 3, 6]
+            };
+            let mut limit = payload.len() - low.len();
+            let capacity = zstd::zstd_safe::compress_bound(high.len());
+            best_frame.clear();
+            for &level in levels {
+                frame.clear();
+                frame.reserve(capacity);
+                let len = compressor
+                    .set_compression_level(level)
+                    .and_then(|()| compressor.compress_to_buffer(high, &mut frame))
+                    .map_err(|err| err.to_string())?;
+                if len < limit {
+                    limit = len;
+                    std::mem::swap(&mut frame, &mut best_frame);
+                }
+            }
+            if !best_frame.is_empty() {
+                body.clear();
+                body.extend_from_slice(low);
+                body.extend_from_slice(&best_frame);
+                writer.push_hashed(RAW_RESIDUAL, chunk.len(), &body);
+                continue;
+            }
+        }
+        writer.push(record.mode, chunk.len(), payload, record.sha);
     }
+    Ok(writer.finish())
 }
 
 fn encode_indexed(
@@ -561,6 +630,42 @@ mod tests {
         let header = Header::parse(prefix, data.len() as u64).unwrap();
         let directory = &data[HEADER..HEADER + header.directory_len()];
         Index::parse(header, prefix, directory, data.len() as u64, None).unwrap()
+    }
+
+    #[test]
+    fn high_lane_pass_rewrites_only_the_smaller_record() {
+        let word_count = MIN_SUBBLOCK / 2;
+        let mut raw: Vec<_> = (0..word_count)
+            .flat_map(|i| {
+                (0x7d00_u16 | ((i * 97) as u8 as u16))
+                    .rotate_right(1)
+                    .to_le_bytes()
+            })
+            .collect();
+        raw.extend_from_slice(&[0x01, 0x80, 0x23, 0x45]);
+
+        let mut writer = IndexedWriter::new(Dtype::Bf16, raw.len(), 2, false);
+        writer.push_hashed(RAW, MIN_SUBBLOCK, &raw[..MIN_SUBBLOCK]);
+        writer.push_hashed(RAW, raw.len() - MIN_SUBBLOCK, &raw[MIN_SUBBLOCK..]);
+        let original = writer.finish();
+        let original_index = test_index(&original.0);
+        let (packed, root) = compact_high_lanes(&raw, Dtype::Bf16, original.clone()).unwrap();
+        let index = test_index(&packed);
+
+        assert!(packed.len() < original.0.len());
+        assert!(packed.starts_with(INDEXED_MAGIC));
+        assert_ne!(root, original.1);
+        assert_eq!(index.records[0].mode, RAW_RESIDUAL);
+        assert_eq!(index.records[1].mode, RAW);
+        assert_eq!(index.records[1].sha, original_index.records[1].sha);
+        assert_eq!(
+            decode(&packed, 1).unwrap(),
+            (TensorDType::BF16, raw.clone())
+        );
+
+        let mut reader = SubblockReader::open(Memory(&packed), packed.len() as u64, &root).unwrap();
+        let joined = reader.read_values(word_count - 1..word_count + 1).unwrap();
+        assert_eq!(joined, raw[MIN_SUBBLOCK - 2..MIN_SUBBLOCK + 2]);
     }
 
     #[test]
