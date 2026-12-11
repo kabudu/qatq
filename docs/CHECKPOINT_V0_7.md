@@ -538,12 +538,13 @@ The prototype adds `--dense-indexed-sub-blocks` to
 `checkpoint::native::encode_dense_indexed_subblocks` to the Rust API.
 It tries doubling the independent
 sub-block size up to 32 KiB and selects that layout only when the complete
-artifact is at least 2% smaller before the lane pass. The encoder tries
-storing the residual plane raw and compressing the high plane separately.
-For bf16 it also tries compressing both planes in one frame. It keeps an
-alternative only when it shrinks the record. If lane compaction makes an
-eligible regular f16 layout as small as the larger-record layout, it keeps
-the regular boundaries.
+artifact is at least 2% smaller before the lane pass. The f16 lane pass
+tries storing the residual plane raw and compressing the high plane with
+Zstd. The bf16 lane pass tries compressing both planes in one frame.
+It keeps an alternative when it saves the required bytes for that offer.
+If lane compaction makes an eligible regular f16 layout as small as the
+larger-record layout, it keeps the regular boundaries. Serial indexed
+restores append authenticated decoded words to the result buffer.
 It uses the same authenticated directory and per-payload SHA-256 hashes.
 Existing readers can open outputs whose
 records fit the previous 16 KiB limit. An artifact containing larger
@@ -571,14 +572,16 @@ restored every tested byte exactly. The separately tried shared Zstd
 dictionary saved less than 0.4% in its screening runs after dictionary
 overhead. [Held-out GGUF](https://huggingface.co/ggml-org/models-moved/blob/aa8fd9b9b46c50f05dd4eac3ba4ea456e5cdafaa/tinyllamas/stories15M-q4_0.gguf)
 
-The reduced bf16 search saved 5.0026% on the same ten workloads. Cold
-reads still made 5,592 requests and fetched 48.52% more bytes in
-aggregate. Full restores matched the original bytes. In the 36-round
-comparison, Qwen f16 tensors took 0.50% longer with one worker and
-2.87% longer with four workers across artifacts. The four-worker
-confidence interval extended to 5.14%. A six-round cost check measured
-a 20.07× geometric mean encode-time ratio over v0.7.5 across the ten
-workloads, down from 30.43× before reducing the search.
+The append-restore prototype saved 5.03% in aggregate on the same ten
+workloads. In 48 interleaved comparisons per workload and worker count
+on Apple M4, the median full restore took 0.72% to 25.16% less time than
+v0.7.5 at matched one and four workers across artifacts. The largest
+upper 95% confidence bound was 0.42% slower, on Qwen f16 tensors with
+four workers. All 1,864 whole and narrow restores were byte-exact.
+Cold 32-value reads made the same 5,592 requests and fetched 48.60%
+more bytes in aggregate. Dense encoding is intended for offline,
+write-once use. In six paired trials per capture, the dense encoder
+measured a 15.13× geometric mean encode-time ratio against v0.7.5.
 This branch remains experimental and its larger-record format may change.
 
 ## Parallel packing and restore

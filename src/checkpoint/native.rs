@@ -210,6 +210,7 @@ fn append_decoded_lanes(
     scratch: &mut Vec<u8>,
     output: &mut Vec<[u8; 2]>,
 ) -> Result<(), String> {
+    debug_assert!(len.is_multiple_of(2));
     let half = len / 2;
     let (high, low) = match mode {
         1 if !body.is_empty() && body.len() < len => {

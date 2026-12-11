@@ -61,7 +61,11 @@ impl Record {
     ) -> Result<(), String> {
         let len = self.raw.len();
         match self.mode {
-            RAW => output.extend_from_slice(encoded.as_chunks::<2>().0),
+            RAW => {
+                let (words, remainder) = encoded.as_chunks::<2>();
+                debug_assert!(remainder.is_empty());
+                output.extend_from_slice(words);
+            }
             EXPONENT => {
                 let start = output.len();
                 output.resize(start + len / 2, [0; 2]);

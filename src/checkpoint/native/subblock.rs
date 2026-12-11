@@ -729,6 +729,70 @@ mod tests {
     }
 
     #[test]
+    fn indexed_append_restores_mixed_modes_and_rejects_corruption() {
+        let modes = [RAW, 1, RAW_RESIDUAL, EXPONENT, RAW];
+        let len = MAX_DENSE_SUBBLOCK;
+        let raw_len = modes.len() * len;
+        assert!(raw_len > MIN_PARALLEL_BYTES);
+        for dtype in [Dtype::F16, Dtype::Bf16] {
+            let mut writer = IndexedWriter::new(dtype, raw_len, modes.len(), true);
+            let mut expected = Vec::with_capacity(raw_len);
+            let mut lanes = Vec::new();
+            for (record, mode) in modes.into_iter().enumerate() {
+                let raw: Vec<_> = (0..len / 2)
+                    .flat_map(|i| {
+                        let lane = (i + record) as u8;
+                        let word = 0x7d00_u16 | u16::from(lane);
+                        if dtype == Dtype::Bf16 {
+                            word.rotate_right(1).to_le_bytes()
+                        } else {
+                            word.to_le_bytes()
+                        }
+                    })
+                    .collect();
+                let payload = match mode {
+                    RAW => raw.clone(),
+                    1 => {
+                        split_lanes(&raw, dtype, &mut lanes);
+                        crate::fast_paths::zstd_compress(&lanes, 1).unwrap()
+                    }
+                    RAW_RESIDUAL => {
+                        let (high, low) = split_lanes(&raw, dtype, &mut lanes);
+                        let mut payload = low.to_vec();
+                        payload.extend(crate::fast_paths::zstd_compress(high, 1).unwrap());
+                        payload
+                    }
+                    EXPONENT => Exponents::choose(&raw, dtype, len)
+                        .unwrap()
+                        .encode(&raw, dtype),
+                    _ => unreachable!(),
+                };
+                writer.push_hashed(mode, len, &payload);
+                expected.extend(raw);
+            }
+            let (packed, _) = writer.finish();
+            for jobs in [1, 4] {
+                assert_eq!(
+                    decode(&packed, jobs).unwrap(),
+                    (dtype.tensor().unwrap(), expected.clone())
+                );
+            }
+
+            let index = test_index(&packed);
+            for record in [1, modes.len() - 1] {
+                let mut corrupt = packed.clone();
+                corrupt[index.records[record].offset] ^= 1;
+                for jobs in [1, 4] {
+                    assert_eq!(
+                        decode(&corrupt, jobs).unwrap_err(),
+                        "native sub-block payload digest mismatch"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn dense_index_preserves_bits_and_authenticates_larger_records() {
         let raw = [0x00, 0x80].repeat(65_536);
         for dtype in [TensorDType::F16, TensorDType::BF16] {
