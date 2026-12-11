@@ -185,21 +185,36 @@ fn compact_high_lanes(
         let payload = &packed[record.offset..record.offset + record.len];
         if chunk.len() >= 128 && chunk.len() / 2 < payload.len() {
             let (high, low) = split_lanes(chunk, dtype, &mut lanes);
-            // Keep the high-level search for bf16 and existing raw residuals.
-            // Converting an f16 residual at the higher levels slowed restores.
-            let levels: &[i32] = if dtype == Dtype::Bf16 || record.mode == RAW_RESIDUAL {
-                &[1, 3, 6, 9, 12]
+            // Keep the strong f16 offer restricted to records that already
+            // store a raw residual. Higher bf16 offers recover the density.
+            let offers: &[(i32, u32)] = if dtype == Dtype::Bf16 {
+                &[
+                    (1, 0),
+                    (3, 0),
+                    (6, 0),
+                    (9, 0),
+                    (12, 0),
+                    (15, 0),
+                    (18, 0),
+                    (18, 4),
+                    (18, 5),
+                ]
+            } else if record.mode == RAW_RESIDUAL {
+                &[(1, 0), (3, 0), (6, 0), (12, 5)]
             } else {
-                &[1, 3, 6]
+                &[(1, 0), (3, 0), (6, 0)]
             };
             let mut limit = payload.len() - low.len();
             let capacity = zstd::zstd_safe::compress_bound(high.len());
             best_frame.clear();
-            for &level in levels {
+            for &(level, min_match) in offers {
                 frame.clear();
                 frame.reserve(capacity);
                 let len = compressor
                     .set_compression_level(level)
+                    .and_then(|()| {
+                        compressor.set_parameter(zstd::zstd_safe::CParameter::MinMatch(min_match))
+                    })
                     .and_then(|()| compressor.compress_to_buffer(high, &mut frame))
                     .map_err(|err| err.to_string())?;
                 if len < limit {

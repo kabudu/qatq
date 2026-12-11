@@ -568,13 +568,14 @@ restored every tested byte exactly. The separately tried shared Zstd
 dictionary saved less than 0.4% in its screening runs after dictionary
 overhead. [Held-out GGUF](https://huggingface.co/ggml-org/models-moved/blob/aa8fd9b9b46c50f05dd4eac3ba4ea456e5cdafaa/tinyllamas/stories15M-q4_0.gguf)
 
-The integrated high-plane pass saved 5.05% on the same ten workloads.
-Cold reads still made 5,592 requests and fetched 48.74% more bytes in
-aggregate. Full restores matched the original bytes. Qwen f16 tensors
-took 6.33% longer with one worker and 10.31% longer with four workers
-across artifacts. The geometric mean of per-workload median encode-time
-ratios was 13.61× the v0.7.5 indexed encode time. This branch remains
-experimental and its larger-record format may change.
+The tuned high-plane pass saved 5.0008% on the same ten workloads, a
+206-byte margin over the storage target. Cold reads still made 5,592
+requests and fetched 48.64% more bytes in aggregate. Full restores
+matched the original bytes. An 80-round Qwen f16 tensor follow-up
+measured 2.74% more restore time with one worker and 7.90% more with
+four workers across artifacts. The geometric mean of per-workload
+median encode-time ratios was 23.15× the v0.7.5 indexed encode time.
+This branch remains experimental and its larger-record format may change.
 
 ## Parallel packing and restore
 
