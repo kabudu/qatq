@@ -80,11 +80,13 @@ required-features = ["geometry"]
 
 [features]
 default = ["checkpoint"]
-checkpoint = ["dep:serde", "dep:serde_json", "dep:sha2", "dep:libc"]
+checkpoint = ["dep:getrandom", "dep:hmac", "dep:serde", "dep:serde_json", "dep:sha2", "dep:libc"]
 oracle = ["dep:num-bigint", "dep:serde", "dep:serde_json", "dep:sha2"]
 geometry = ["dep:half", "dep:serde", "dep:serde_json", "dep:sha2"]
 
 [dependencies]
+getrandom = { version = "0.3.4", optional = true }
+hmac = { version = "0.13.0", optional = true }
 lz4_flex = "0.14.0"
 zstd = "0.14.3"
 num-bigint = { version = "0.5.1", features = ["serde"], optional = true }

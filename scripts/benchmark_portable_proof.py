@@ -30,13 +30,14 @@ def main():
         (directory / "layout").write_text(json.dumps(layout))
         (directory / "word").write_bytes(bytes(2))
         pin = run(args.candidate, "pack", "layout", "raw", "pb")
+        run(args.candidate, "proof", "keygen", "secret")
         witness = None
         for i in range(5):
             for name in (list(times) if i % 2 else list(reversed(times))):
                 exe = getattr(args, name)
                 proof = f"{i}-{name}"
                 start = time.perf_counter()
-                root = run(exe, "proof", "create", "pb", pin, "1", "2", proof)
+                root = run(exe, "proof", "create", "pb", pin, "1", "2", proof, "secret")
                 times[name].append(round(time.perf_counter()-start, 4))
                 data = (directory / proof).read_bytes()
                 if witness is not None and witness != (root, data):

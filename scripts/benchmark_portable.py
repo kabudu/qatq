@@ -121,8 +121,9 @@ def trials(old, new, folder, ty, repeat):
                 _, t = cli(new, "portable", "progressive", "restore", "pg", pin, "exact")
                 verify("exact", raw)
                 record("pg.restore_ms", t)
+                cli(new, "portable", "proof", "keygen", "secret")
                 root, t = cli(new, "portable", "proof", "create", "bundle",
-                              sha((d/"bundle").read_bytes()), "17", "2065", "proof")
+                              sha((d/"bundle").read_bytes()), "17", "2065", "proof", "secret")
                 record("proof.create_ms", t)
                 record("proof.bytes", (d/"proof").stat().st_size+PIN)
                 save("candidate", raw[34:4130])

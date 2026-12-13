@@ -27,7 +27,7 @@ const MAX_BLOCKS: usize = 65_536;
 const DELTA_MANIFEST_OVERHEAD: usize = 74; // ,"base":"<64 hex digits>"
 const MAX_SNAPSHOT: u64 = 64 * 1024 * 1024 * 1024;
 
-#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Identity {
     model_sha256: String,
@@ -75,7 +75,7 @@ struct Span {
     dtype: Dtype,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
     version: u32,
@@ -490,11 +490,15 @@ fn load_manifest(path: &Path, expected: &str, identity_path: &Path) -> Result<Ma
 
 fn read_manifest(path: &Path, expected: &str, identity: &Identity) -> Result<Manifest, String> {
     let bytes = read_bounded(path, MAX_FORMAT)?;
-    if !is_digest(expected) || digest(&bytes) != expected {
+    parse_manifest(&bytes, expected, identity)
+}
+
+fn parse_manifest(bytes: &[u8], expected: &str, identity: &Identity) -> Result<Manifest, String> {
+    if bytes.len() > MAX_FORMAT || !is_digest(expected) || digest(bytes) != expected {
         return Err("manifest SHA-256 mismatch".into());
     }
     let manifest: Manifest =
-        serde_json::from_slice(&bytes).map_err(|err| format!("manifest: {err}"))?;
+        serde_json::from_slice(bytes).map_err(|err| format!("manifest: {err}"))?;
     if &manifest.identity != identity {
         return Err("checkpoint identity mismatch".into());
     }

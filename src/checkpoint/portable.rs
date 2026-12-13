@@ -4,6 +4,7 @@ pub mod edit;
 pub mod optimise;
 pub mod progressive;
 pub mod proof;
+mod select;
 
 fn kind16(s: &str) -> Result<TensorDType, String> {
     match s {
@@ -55,9 +56,13 @@ struct Chunk<'a> {
     key: Key,
     len: usize,
     body: &'a [u8],
+    is_raw: bool,
 }
 impl Chunk<'_> {
     fn decode(&self, ty: TensorDType) -> Result<Vec<u8>, String> {
+        if self.is_raw {
+            return Ok(self.body.to_vec());
+        }
         let (got, bytes) = native::decode_block(self.body)?;
         if got != ty || bytes.len() != self.len || key(ty, &bytes) != self.key {
             return Err("portable content mismatch".into());
@@ -92,7 +97,14 @@ impl<'a> Bundle<'a> {
     /// Validate the file pin, shape and all reference bounds. Payload decoding
     /// and raw-content checks happen on restore. Chained bases are rejected.
     pub fn open(bytes: &'a [u8], pin: &str, base: Option<&Bundle<'a>>) -> Result<Self, String> {
-        let (layout_bytes, count, mut bytes) = header(bytes, pin)?;
+        Self::from_header(header(bytes, pin, MAGIC)?, pin, base)
+    }
+
+    fn from_header(
+        (layout_bytes, count, mut bytes): (&'a [u8], usize, &'a [u8]),
+        pin: &str,
+        base: Option<&Bundle<'a>>,
+    ) -> Result<Self, String> {
         let (map, dtype, len) = layout(layout_bytes)?;
         compatible(&map, dtype, base)?;
         // A zero-record file repeats the entire base under a new layout.
@@ -143,6 +155,7 @@ impl<'a> Bundle<'a> {
                     return Err("invalid native chunk descriptor".into());
                 }
                 Chunk {
+                    is_raw: false,
                     key: id,
                     len: n,
                     body,
@@ -300,22 +313,29 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 
 const HELP: &str =
     "qatq checkpoint portable pack <layout.json> <raw> <out> [--base <bundle> <sha256>]
+qatq checkpoint portable select <layout> <raw> <store> <out> [--base <v1-manifest> <sha256>]
+qatq checkpoint portable resolve <artifact> <pin> <identity> <store> <out> [--base <v1-manifest> <sha256>]
 qatq checkpoint portable restore <bundle> <sha256> <out> [--base <bundle> <sha256>]
 qatq checkpoint portable edit <layout> <parts.json> <out> <source> <sha256> [...]
 qatq checkpoint portable progressive encode <f16|bf16> <raw> <out>
 qatq checkpoint portable progressive inspect <file> <header-pin> <0|1|2|3>
 qatq checkpoint portable progressive restore <file> <header-pin> <out>
-qatq checkpoint portable proof root <bundle> <pin> [--base <bundle> <sha256>]
-qatq checkpoint portable proof create <bundle> <pin> <first> <end> <out> [--base <bundle> <sha256>]
+qatq checkpoint portable proof keygen <private-key>
+qatq checkpoint portable proof root <bundle> <pin> <private-key> [--base <bundle> <sha256>]
+qatq checkpoint portable proof create <bundle> <pin> <first> <end> <out> <private-key> [--base <bundle> <sha256>]
 qatq checkpoint portable proof verify <proof> <root> <first> <end> <candidate> [--also <proof> <root> <first> <end>]
-qatq checkpoint portable optimise <f16|bf16> <raw> <native-out> [--optimise balanced|size|speed] [--max-encoded-bytes N] [--random-access-granularity N] [--max-work-bytes N] [--min-encode-mib-s N] [--min-decode-mib-s N] [--max-verify-us N] [--max-decode-overhead N%]
+qatq checkpoint portable optimise <f16|bf16> <raw> <native-out> [--optimise balanced|size|speed] [--max-encoded-bytes N] [--random-access-granularity N] [--max-work-bytes N] [--max-peak-rss-bytes N] [--min-encode-mib-s N] [--min-decode-mib-s N] [--max-verify-us N] [--max-decode-overhead N%]
 qatq checkpoint portable layout <bundle> <sha256> <out> [--base <bundle> <sha256>]
+Select accepts up to 64 MiB f16 or bf16 and prints JSON with format, sha256 and new_bytes. Use resolve for its output.
 Without --base, layout checks only the pinned header and layout. Progressive inspect level 0 reports stream metadata. Levels 1-3 report statistics.";
 
 pub(super) fn run(args: &[&str]) -> Result<(), String> {
     if matches!(args, [] | [.., "--help" | "-h"]) {
         println!("{HELP}");
         return Ok(());
+    }
+    if matches!(args, ["select" | "resolve", ..]) {
+        return select::run(args);
     }
     if let ["edit", rest @ ..] = args {
         return edit::run(rest);
@@ -331,7 +351,7 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
     }
     if let ["layout", path, pin, out] = args {
         let file = read(path)?;
-        let (json, _, _) = header(&file, pin)?;
+        let (json, _, _) = header(&file, pin, MAGIC)?;
         layout(json)?;
         return publish(out, json);
     }
@@ -374,11 +394,15 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-fn header<'a>(mut bytes: &'a [u8], pin: &str) -> Result<(&'a [u8], usize, &'a [u8]), String> {
+fn header<'a>(
+    mut bytes: &'a [u8],
+    pin: &str,
+    magic: &[u8; 8],
+) -> Result<(&'a [u8], usize, &'a [u8]), String> {
     if bytes.len() > MAX_FILE || !is_digest(pin) || digest(bytes) != pin {
         return Err("portable file SHA-256 or size mismatch".into());
     }
-    bytes = bytes.strip_prefix(MAGIC).ok_or("invalid portable header")?;
+    bytes = bytes.strip_prefix(magic).ok_or("invalid portable header")?;
     let size = word(&mut bytes)?;
     let count = word(&mut bytes)?;
     if count > MAX_BLOCKS {

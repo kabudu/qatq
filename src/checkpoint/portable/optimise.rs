@@ -17,6 +17,9 @@ pub struct Constraints {
     pub max_encoded_bytes: Option<usize>,
     pub random_access_granularity: Option<usize>,
     pub max_work_bytes: Option<usize>,
+    /// Reject a profile whose observed process high-water mark exceeds this.
+    /// This admission check does not impose an OS memory limit.
+    pub max_peak_rss_bytes: Option<u64>,
     pub min_encode_mib_s: Option<u32>,
     pub min_decode_mib_s: Option<u32>,
     pub max_verify_us: Option<u32>,
@@ -61,6 +64,7 @@ pub struct Report {
     pub sha256: String,
     pub directory_root: Option<String>,
     pub candidates: Vec<Measurement>,
+    pub peak_rss_bytes: Option<u64>,
 }
 fn median(mut t: [u64; 5]) -> u64 {
     t.sort_unstable();
@@ -124,9 +128,41 @@ fn measure(codec: Codec, raw: &[u8], ty: TensorDType) -> Result<Profile, String>
 fn too_slow(rate: Option<u32>, n: usize, time: u64) -> bool {
     rate.is_some_and(|m| u128::from(m) * 1048576 * u128::from(time) > n as u128 * 1_000_000_000)
 }
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn peak_rss() -> Option<u64> {
+    // SAFETY: getrusage writes one platform rusage to a unique, aligned
+    // output pointer. Read only the initialized field after success.
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    let peak = unsafe {
+        if libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) != 0 {
+            return None;
+        }
+        (*usage.as_ptr()).ru_maxrss
+    };
+    let bytes = u64::try_from(peak)
+        .ok()?
+        .checked_mul(if cfg!(target_os = "linux") { 1024 } else { 1 })?;
+    (bytes != 0).then_some(bytes)
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn peak_rss() -> Option<u64> {
+    None
+}
+
+fn check_peak(c: &Constraints) -> Result<Option<u64>, String> {
+    let observed = peak_rss();
+    if let Some(limit) = c.max_peak_rss_bytes {
+        let actual = observed.ok_or("peak RSS unavailable on this platform")?;
+        if actual > limit {
+            return Err(format!("max_peak_rss_bytes exceeded ({actual} > {limit})"));
+        }
+    }
+    Ok(observed)
+}
 /// Profile on this CPU. A short run cannot guarantee future throughput.
 /// Returns diagnostics for every candidate if the request is infeasible.
 pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, Report), String> {
+    check_peak(c)?;
     let mut rows = Vec::new();
     let mut artifacts = Vec::new();
     for codec in [
@@ -140,6 +176,7 @@ pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, 
             continue;
         }
         let (mut r, bytes, root) = measure(codec, raw, ty)?;
+        check_peak(c)?;
         artifacts.push((bytes, root));
         for (bad, name) in [
             (
@@ -218,6 +255,7 @@ pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, 
             sha256,
             directory_root,
             candidates: rows,
+            peak_rss_bytes: check_peak(c)?,
         },
     ))
 }
@@ -247,6 +285,7 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
             "--random-access-granularity" => {
                 c.random_access_granularity = Some(v.parse().map_err(|_| HELP)?)
             }
+            "--max-peak-rss-bytes" => c.max_peak_rss_bytes = Some(v.parse().map_err(|_| HELP)?),
             "--max-work-bytes" => c.max_work_bytes = Some(v.parse().map_err(|_| HELP)?),
             "--min-encode-mib-s" => c.min_encode_mib_s = Some(v.parse().map_err(|_| HELP)?),
             "--min-decode-mib-s" => c.min_decode_mib_s = Some(v.parse().map_err(|_| HELP)?),
@@ -262,12 +301,14 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
             _ => return Err(HELP.into()),
         }
     }
+    check_peak(&c)?;
     let (data, report) = choose(
         &read_bounded(Path::new(input), super::super::MAX_BLOCK)?,
         kind16(kind)?,
         &c,
     )?;
     let json = serde_json::to_string(&report).map_err(|e| e.to_string())?;
+    check_peak(&c)?;
     publish(out, &data)?;
     println!("{json}");
     Ok(())

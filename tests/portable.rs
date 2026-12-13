@@ -22,6 +22,7 @@ impl Fixture {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&path).unwrap();
+        fs::write(path.join("secret"), [7u8; 32]).unwrap();
         Self(path)
     }
 
@@ -265,10 +266,10 @@ fn proof_edges() {
     let raw = data(34);
     let file = pack(&map(raw.len(), "bf16"), &raw, None).unwrap();
     let b = Bundle::open(&file, &hash(&file), None).unwrap();
-    let root = proof::root(&b).unwrap();
+    let root = proof::root(&b, &[7; 32]).unwrap();
     for i in 0..17 {
         for j in i + 1..=17 {
-            let (mut p, r) = proof::create(&b, i..j).unwrap();
+            let (mut p, r) = proof::create(&b, i..j, &[7; 32]).unwrap();
             assert_eq!(root, r);
             let values = &raw[i * 2..j * 2];
             proof::verify(&p, &r, i..j, values).unwrap();
@@ -288,10 +289,14 @@ fn proven_reuse() {
     let raw = data(500);
     let a = f.pack("a", &raw, "f16");
     let b = f.pack("b", &raw[20..], "f16");
-    let root = pass(f.run(&["portable", "proof", "root", "a", &a]));
-    let r = pass(f.run(&["portable", "proof", "create", "a", &a, "17", "90", "p"]));
+    let root = pass(f.run(&["portable", "proof", "root", "a", &a, "secret"]));
+    let r = pass(f.run(&[
+        "portable", "proof", "create", "a", &a, "17", "90", "p", "secret",
+    ]));
     assert_eq!(root, r);
-    let other = pass(f.run(&["portable", "proof", "create", "b", &b, "7", "80", "q"]));
+    let other = pass(f.run(&[
+        "portable", "proof", "create", "b", &b, "7", "80", "q", "secret",
+    ]));
     f.put("candidate", &raw[34..180]);
     pass(f.run(&[
         "portable",
@@ -372,11 +377,12 @@ fn standalone_fallback_whole_base_and_pins() {
     pass(f.run(&["portable", "layout", "delta", &sha, "saved"]));
     assert_eq!(f.get("saved"), json);
     let root = pass(f.run(&[
-        "portable", "proof", "create", "delta", &sha, "1", "2", "p", "--base", "base", &pin,
+        "portable", "proof", "create", "delta", &sha, "1", "2", "p", "secret", "--base", "base",
+        &pin,
     ]));
-    assert_eq!(root.trim(), proof::root(&a).unwrap());
-    assert!(proof::create(&a, 0..0).is_err());
-    assert!(proof::create(&a, 0..usize::MAX).is_err());
+    assert_eq!(root.trim(), proof::root(&a, &[7; 32]).unwrap());
+    assert!(proof::create(&a, 0..0, &[7; 32]).is_err());
+    assert!(proof::create(&a, 0..usize::MAX, &[7; 32]).is_err());
     let mut proof = f.get("p");
     for i in [12, 45, 77, 81, 85] {
         proof[i] ^= 1;
@@ -554,9 +560,13 @@ fn incompatible_proven_sources_and_zero_overhead() {
     let raw = data(8192);
     let a = f.pack("a", &raw, "bf16");
     let b = f.pack("b", &raw, "f16");
-    let r = pass(f.run(&["portable", "proof", "create", "a", &a, "0", "4096", "p"]));
-    let s = pass(f.run(&["portable", "proof", "create", "b", &b, "0", "4096", "q"]));
-    assert_eq!(f.get("p").len(), 85);
+    let r = pass(f.run(&[
+        "portable", "proof", "create", "a", &a, "0", "4096", "p", "secret",
+    ]));
+    let s = pass(f.run(&[
+        "portable", "proof", "create", "b", &b, "0", "4096", "q", "secret",
+    ]));
+    assert_eq!(f.get("p").len(), 117);
     fail(
         f.run(&[
             "portable",
@@ -626,4 +636,222 @@ fn incompatible_proven_sources_and_zero_overhead() {
     ])))
     .unwrap();
     assert!(tiny["directory_root"].is_string());
+}
+
+#[test]
+fn blinded_neighbors_and_private_producer_key() {
+    use qatq::checkpoint::portable::{Bundle, pack, proof};
+    let f = Fixture::new();
+    #[cfg(unix)]
+    {
+        pass(f.run(&["portable", "proof", "keygen", "a.key"]));
+        pass(f.run(&["portable", "proof", "keygen", "b.key"]));
+        assert_eq!(f.get("a.key").len(), 32);
+        assert_ne!(f.get("a.key"), f.get("b.key"));
+        assert!(
+            !f.run(&["portable", "proof", "keygen", "a.key"])
+                .status
+                .success()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(f.0.join("a.key"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o077,
+                0
+            );
+        }
+    }
+    f.put("invalid-key", [1; 31]);
+    let pin = f.pack("tiny", &[0, 0], "f16");
+    fail(
+        f.run(&["portable", "proof", "root", "tiny", &pin, "invalid-key"]),
+        "32-byte",
+    );
+    let json = map(4, "bf16");
+    let raw = [0, 0, 1, 0];
+    let data = pack(&json, &raw, None).unwrap();
+    let bundle = Bundle::open(&data, &hash(&data), None).unwrap();
+    let (p, root) = proof::create(&bundle, 0..1, &[3; 32]).unwrap();
+    let (q, other) = proof::create(&bundle, 0..1, &[4; 32]).unwrap();
+    assert_ne!(&p[117..], &q[117..]);
+    assert_ne!(root, other);
+    assert!(proof::verify(&q, &root, 0..1, &raw[..2]).is_err());
+    let changed = pack(&json, &[0, 0, 2, 0], None).unwrap();
+    let b = Bundle::open(&changed, &hash(&changed), None).unwrap();
+    let (changed, _) = proof::create(&b, 0..1, &[3; 32]).unwrap();
+    assert_ne!(&p[85..117], &changed[85..117]);
+    let mut legacy = p.clone();
+    legacy[7] = b'1';
+    assert!(proof::verify(&legacy, &root, 0..1, &raw[..2]).is_err());
+}
+
+#[test]
+fn profile_observed_memory_gate() {
+    let f = Fixture::new();
+    f.put("raw", data(4096));
+    let out = f.run(&[
+        "portable",
+        "optimise",
+        "bf16",
+        "raw",
+        "bad",
+        "--max-peak-rss-bytes",
+        "1",
+    ]);
+    assert!(!out.status.success());
+    f.absent("bad");
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let report: Value = serde_json::from_str(&pass(f.run(&[
+            "portable",
+            "optimise",
+            "bf16",
+            "raw",
+            "ok",
+            "--max-peak-rss-bytes",
+            "1073741824",
+        ])))
+        .unwrap();
+        assert!(report["peak_rss_bytes"].as_u64().unwrap() > 4096);
+    }
+}
+
+#[test]
+fn selection_lifecycle() {
+    let f = Fixture::new();
+    let mut raw = data(262144);
+    let layout = map(raw.len(), "bf16");
+    f.put("id", identity().to_string());
+    f.put("layout", &layout);
+    f.put("input", &raw);
+    let first: Value = serde_json::from_str(&pass(
+        f.run(&["portable", "select", "layout", "input", "store", "base"]),
+    ))
+    .unwrap();
+    let pin = first["sha256"].as_str().unwrap();
+    assert_eq!(first["format"], "manifest");
+    let paths = || fs::read_dir(f.0.join("store")).unwrap().count();
+    assert_eq!(paths(), 1);
+    let check = |name: &str, bytes: &[u8], expected: &str| {
+        f.put("input", bytes);
+        let report: Value = serde_json::from_str(&pass(f.run(&[
+            "portable", "select", "layout", "input", "store", name, "--base", "base", pin,
+        ])))
+        .unwrap();
+        assert_eq!(report["format"], expected);
+        assert!(report["new_bytes"].as_u64() <= report["manifest_and_objects_bytes"].as_u64());
+        let sha = report["sha256"].as_str().unwrap();
+        fail(
+            f.run(&[
+                "portable",
+                "resolve",
+                name,
+                sha,
+                "id",
+                "store",
+                "bad",
+                "--base",
+                "base",
+                &"0".repeat(64),
+            ]),
+            "SHA",
+        );
+        f.absent("bad");
+        let out = format!("{name}-out");
+        pass(f.run(&[
+            "portable", "resolve", name, sha, "id", "store", &out, "--base", "base", pin,
+        ]));
+        assert_eq!(f.get(out), bytes);
+    };
+    check("same", &raw, "manifest");
+    raw.rotate_left(62);
+    check("shift", &raw, "portable");
+    raw.rotate_right(62);
+    let split = json!({"version":1,"identity":identity(),"spans":[span("a",raw.len()/2,"bf16"),span("b",raw.len()/2,"bf16")]});
+    f.put("layout", split.to_string());
+    check("repart", &raw, "portable");
+    assert_eq!(paths(), 1);
+    f.put("layout", &layout);
+    raw[43] ^= 1;
+    check("edit", &raw, "manifest");
+    let next = json!({"version":1,"identity":identity(),"spans":[span("k",raw.len(),"bf16"),span("extra",128,"bf16")]});
+    f.put("layout", next.to_string());
+    raw[43] ^= 1;
+    raw.extend(data(128));
+    check("append", &raw, "manifest");
+    let sha = hash(&f.get("shift"));
+    let base: Value = serde_json::from_slice(&f.get("base")).unwrap();
+    f.put(
+        format!("store/{}", base["blocks"][0]["digest"].as_str().unwrap()),
+        b"broken",
+    );
+    assert!(
+        !f.run(&[
+            "portable", "resolve", "shift", &sha, "id", "store", "partial", "--base", "base", pin
+        ])
+        .status
+        .success()
+    );
+    f.absent("partial");
+}
+
+#[test]
+fn reject_selection_store_alias() {
+    let f = Fixture::new();
+    f.put("raw", data(128));
+    f.put("layout", map(128, "f16"));
+    fs::create_dir(f.0.join("store")).unwrap();
+    fail(
+        f.run(&[
+            "portable",
+            "select",
+            "layout",
+            "raw",
+            "./store",
+            "store/bad",
+        ]),
+        "outside",
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("store", f.0.join("alias")).unwrap();
+        fail(
+            f.run(&["portable", "select", "layout", "raw", "store", "alias/bad"]),
+            "outside",
+        );
+        std::os::unix::fs::symlink("missing", f.0.join("out")).unwrap();
+        fail(
+            f.run(&["portable", "select", "layout", "raw", "store", "out"]),
+            "exists",
+        );
+    }
+    assert_eq!(fs::read_dir(f.0.join("store")).unwrap().count(), 0);
+}
+
+#[test]
+fn parallel_proof_crosses_odd_split() {
+    use qatq::checkpoint::portable::{Bundle, pack, proof};
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let raw = data((4 << 20) + 2);
+    let spans: Vec<_> = raw
+        .chunks(1 << 20)
+        .enumerate()
+        .map(|(i, c)| span(&format!("k{i}"), c.len(), "f16"))
+        .collect();
+    let map =
+        serde_json::to_vec(&json!({"identity":identity(),"version":1,"spans":spans})).unwrap();
+    let bytes = pack(&map, &raw, None).unwrap();
+    let b = Bundle::open(&bytes, &hash(&bytes), None).unwrap();
+    let key = [81; 32];
+    let range = (1 << 20) - 1..(1 << 20) + 2;
+    let (p, r) = proof::create(&b, range.clone(), &key).unwrap();
+    assert_eq!(r, proof::root(&b, &key).unwrap());
+    proof::verify(&p, &r, range.clone(), &raw[range.start * 2..range.end * 2]).unwrap();
 }
