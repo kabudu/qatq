@@ -5,6 +5,7 @@ pub mod archive;
 mod layout;
 pub mod native;
 mod parallel;
+pub mod portable;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -26,7 +27,7 @@ const MAX_BLOCKS: usize = 65_536;
 const DELTA_MANIFEST_OVERHEAD: usize = 74; // ,"base":"<64 hex digits>"
 const MAX_SNAPSHOT: u64 = 64 * 1024 * 1024 * 1024;
 
-#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Identity {
     model_sha256: String,
@@ -74,7 +75,7 @@ struct Span {
     dtype: Dtype,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
     version: u32,
@@ -110,6 +111,7 @@ fn deserialize_base<'de, D: serde::Deserializer<'de>>(
 }
 
 const HELP: &str = "\
+qatq checkpoint portable --help
 qatq checkpoint archive --help
 qatq checkpoint layout <normalize|denormalize> <layout.json> <map.json> <input> <output>
 qatq checkpoint native encode <f16|bf16> <input> <output> [--sub-blocks|--indexed-sub-blocks|--dense-indexed-sub-blocks]
@@ -146,6 +148,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
             println!("{HELP}");
             Ok(())
         }
+        ["portable", rest @ ..] => portable::run(rest),
         ["archive", rest @ ..] => archive::run(rest),
         ["native", rest @ ..] => native::run(rest),
         ["plan-adaptive", rest @ ..] => adaptive::run(rest),
@@ -487,11 +490,15 @@ fn load_manifest(path: &Path, expected: &str, identity_path: &Path) -> Result<Ma
 
 fn read_manifest(path: &Path, expected: &str, identity: &Identity) -> Result<Manifest, String> {
     let bytes = read_bounded(path, MAX_FORMAT)?;
-    if !is_digest(expected) || digest(&bytes) != expected {
+    parse_manifest(&bytes, expected, identity)
+}
+
+fn parse_manifest(bytes: &[u8], expected: &str, identity: &Identity) -> Result<Manifest, String> {
+    if bytes.len() > MAX_FORMAT || !is_digest(expected) || digest(bytes) != expected {
         return Err("manifest SHA-256 mismatch".into());
     }
     let manifest: Manifest =
-        serde_json::from_slice(&bytes).map_err(|err| format!("manifest: {err}"))?;
+        serde_json::from_slice(bytes).map_err(|err| format!("manifest: {err}"))?;
     if &manifest.identity != identity {
         return Err("checkpoint identity mismatch".into());
     }
@@ -970,7 +977,11 @@ fn write_staged(
     write: impl FnOnce(&mut File) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut temp = path.as_os_str().to_owned();
-    temp.push(format!(".tmp.{}", std::process::id()));
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static SERIAL: AtomicUsize = AtomicUsize::new(0);
+    let nonce = RandomState::new().hash_one(SERIAL.fetch_add(1, Ordering::Relaxed));
+    temp.push(format!(".tmp.{}.{nonce:016x}", std::process::id()));
     let temp = PathBuf::from(temp);
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);

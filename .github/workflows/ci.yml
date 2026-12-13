@@ -69,6 +69,25 @@ jobs:
       - name: Test native Arm codec and CLI
         run: cargo test --locked --all-features
 
+  portable:
+    name: Portable checkpoints on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - run: cargo test --locked --release --lib checkpoint::portable
+      - run: cargo test --locked --release --test portable
+      - run: cargo build --locked --release --bin qatq
+      - run: python scripts/verify_portable_roots.py target/release/qatq
+
   independent-oracle-validation:
     name: independent Oracle validation
     runs-on: ubuntu-latest

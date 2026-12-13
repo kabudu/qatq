@@ -12,7 +12,7 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-c78a55?style=flat-square"></a>
   <img alt="Rust edition 2024" src="https://img.shields.io/badge/rust%20edition-2024-547182?style=flat-square">
   <img alt="MSRV 1.96" src="https://img.shields.io/badge/MSRV-1.96-8a8f90?style=flat-square">
-  <img alt="QATQ release 0.7.6" src="https://img.shields.io/badge/release-0.7.6-2a4e66?style=flat-square">
+  <img alt="QATQ release 0.8.0" src="https://img.shields.io/badge/release-0.8.0-2a4e66?style=flat-square">
 </p>
 
 # QATQ
@@ -33,19 +33,33 @@ or translate observed KV distortion into mathematical separation automatically.
   <img src="assets/qatq-architecture.svg" alt="QATQ architecture diagram showing exported tensors flowing through exact strategy search, QATC transport, and bit-identical restore">
 </p>
 
+## Portable checkpoints in 0.8.0
+
+Start with `qatq checkpoint portable select` for an existing v1 base. It
+preserves the conventional cold and aligned-append paths. On shifted data it
+can reduce new bytes at the cost of extra local compute. Use `resolve` for
+the selected artifact. See [matched measurements](docs/CHECKPOINT_V0_8.md#matched-comparison).
+
+Use [the portable checkpoint guide](docs/CHECKPOINT_V0_8.md) for shifted
+window reuse, editing compressed tensors, archive compaction, progressive
+inspection, range proofs and measured codec selection. The checkpoint feature
+is enabled by default. The 0.7.6 CLI
+can decode the optimiser's native output. Portable bundles and progressive
+streams require the new reader.
+
 ## Install
 
-Install all production CLIs from the v0.7.6 GitHub release:
+Install all production CLIs from the v0.8.0 GitHub release:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/kabudu/qatq/releases/download/v0.7.6/qatq-installer.sh | sh
+  https://github.com/kabudu/qatq/releases/download/v0.8.0/qatq-installer.sh | sh
 ```
 
 On Windows:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/kabudu/qatq/releases/download/v0.7.6/qatq-installer.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/kabudu/qatq/releases/download/v0.8.0/qatq-installer.ps1 | iex"
 ```
 
 Or build the codec from source:

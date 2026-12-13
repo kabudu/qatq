@@ -424,13 +424,38 @@ fn visit_payloads(
     Ok(())
 }
 
-pub(super) fn decode(packed: &[u8], jobs: usize) -> Result<(TensorDType, Vec<u8>), String> {
+pub(in crate::checkpoint) fn fine(
+    raw: &[u8],
+    ty: TensorDType,
+) -> Result<(Vec<u8>, String), String> {
+    super::validate_length(raw.len())?;
+    encode_indexed(raw, super::native_dtype(ty)?, MIN_SUBBLOCK, false)
+}
+
+pub(in crate::checkpoint) fn dimensions(packed: &[u8]) -> Result<(usize, usize), String> {
+    let index = parse_block(packed)?;
+    Ok((
+        index
+            .records
+            .iter()
+            .map(|r| r.raw.len())
+            .max()
+            .ok_or("empty directory")?,
+        index.records.len() * std::mem::size_of::<Record>(),
+    ))
+}
+
+fn parse_block(packed: &[u8]) -> Result<Index, String> {
     let prefix = packed
         .get(..HEADER)
         .ok_or("truncated native sub-block header")?;
     let header = Header::parse(prefix, packed.len() as u64)?;
     let directory = &packed[HEADER..HEADER + header.directory_len()];
-    let index = Index::parse(header, prefix, directory, packed.len() as u64, None)?;
+    Index::parse(header, prefix, directory, packed.len() as u64, None)
+}
+
+pub(super) fn decode(packed: &[u8], jobs: usize) -> Result<(TensorDType, Vec<u8>), String> {
+    let index = parse_block(packed)?;
     let jobs = jobs
         .min(index.len.div_ceil(MIN_PARALLEL_BYTES))
         .min(index.records.len());

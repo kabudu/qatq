@@ -843,6 +843,23 @@ fn archive_shares_blocks_chooses_an_older_base_and_exports_v1_or_v2() {
     ]));
     assert_eq!(f.get("restored"), c);
 
+    let compact = pass(f.run(&["archive", "compact", "packed", archive, "trimmed", "edited"]));
+    pass(f.run(&[
+        "archive",
+        "restore",
+        "trimmed",
+        compact.trim(),
+        "edited",
+        "only",
+    ]));
+    assert_eq!(f.get("only"), c);
+    assert!(f.get("trimmed").len() < f.get("packed").len());
+    fail(
+        f.run(&["archive", "compact", "packed", archive, "invalid", "absent"]),
+        "unknown",
+    );
+    assert!(!f.0.join("invalid").exists());
+
     let portable = pass(f.run(&[
         "archive",
         "export",
@@ -935,6 +952,18 @@ fn archive_indexes_are_authenticated_and_unrelated_damage_does_not_block_a_read(
         f.run(&["archive", "verify", "damaged", digest]),
         "invalid object",
     );
+    fail(
+        f.run(&[
+            "archive",
+            "compact",
+            "damaged",
+            digest,
+            "incomplete",
+            "first",
+        ]),
+        "invalid object",
+    );
+    assert!(!f.0.join("incomplete").exists());
     fail(
         f.run(&["archive", "restore", "damaged", digest, "first", "partial"]),
         "invalid object",

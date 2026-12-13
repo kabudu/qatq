@@ -1,0 +1,1784 @@
+{
+  "repeat": 7,
+  "host": "arm64",
+  "os": "Darwin",
+  "columns": [
+    "min",
+    "median",
+    "max"
+  ],
+  "baseline": "ac3ff23fae745584c6839e164c5c0b31843b5a0da67befaef87537e4d9ee6ff1",
+  "candidate": "fbad6a99d4605c2c1e088ba0c996977c502ec3b081d93140db2fa59675477d44",
+  "doc-f16": {
+    "k_sha256": "8dcf96de68832b1bf1b18b45ca9c5266b06de2e9f4ca85a67724d70a6ebcd6b6",
+    "v_sha256": "1c6b8252e7654e9b4f1b365518ed3f6050775569853e19f9ed227c147655bdb7",
+    "size_last_profile": {
+      "chosen": "plain",
+      "sha256": "806fa865a313a9c762e36fa786d6cc306469c6d23db628db56bd83f15897719b",
+      "directory_root": null,
+      "candidates": [
+        {
+          "codec": "plain",
+          "encoded_bytes": 795247,
+          "granularity": 1048576,
+          "work_bytes": 3940975,
+          "encode_ns": 1266500,
+          "decode_ns": 751334,
+          "verify_ns": 306375,
+          "rejected": []
+        },
+        {
+          "codec": "subblocks",
+          "encoded_bytes": 902525,
+          "granularity": 16384,
+          "work_bytes": 1988477,
+          "encode_ns": 1520416,
+          "decode_ns": 799000,
+          "verify_ns": 346041,
+          "rejected": []
+        },
+        {
+          "codec": "indexed",
+          "encoded_bytes": 902653,
+          "granularity": 16384,
+          "work_bytes": 1988605,
+          "encode_ns": 1474250,
+          "decode_ns": 597917,
+          "verify_ns": 344166,
+          "rejected": []
+        },
+        {
+          "codec": "dense",
+          "encoded_bytes": 878949,
+          "granularity": 32768,
+          "work_bytes": 1995365,
+          "encode_ns": 24158334,
+          "decode_ns": 627125,
+          "verify_ns": 333166,
+          "rejected": []
+        },
+        {
+          "codec": "fine",
+          "encoded_bytes": 934142,
+          "granularity": 4096,
+          "work_bytes": 2009342,
+          "encode_ns": 2114375,
+          "decode_ns": 892292,
+          "verify_ns": 356250,
+          "rejected": []
+        }
+      ]
+    },
+    "balanced_last_profile": {
+      "chosen": "fine",
+      "sha256": "8c3a81c17d3cabe59ab0a2016e550313f7bfafb8e9ce6266af4abfcbdfbd2f19",
+      "directory_root": "440ae0c12400f32f48cdbedefc67e28abe2a205c4d3f6ae57bb4a97c25edf1e3",
+      "candidates": [
+        {
+          "codec": "plain",
+          "encoded_bytes": 795247,
+          "granularity": 1048576,
+          "work_bytes": 3940975,
+          "encode_ns": 1282875,
+          "decode_ns": 800250,
+          "verify_ns": 303791,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "subblocks",
+          "encoded_bytes": 902525,
+          "granularity": 16384,
+          "work_bytes": 1988477,
+          "encode_ns": 1597959,
+          "decode_ns": 807500,
+          "verify_ns": 348333,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "indexed",
+          "encoded_bytes": 902653,
+          "granularity": 16384,
+          "work_bytes": 1988605,
+          "encode_ns": 1561291,
+          "decode_ns": 652000,
+          "verify_ns": 351000,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "dense",
+          "encoded_bytes": 878949,
+          "granularity": 32768,
+          "work_bytes": 1995365,
+          "encode_ns": 26371334,
+          "decode_ns": 672416,
+          "verify_ns": 339542,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "fine",
+          "encoded_bytes": 934142,
+          "granularity": 4096,
+          "work_bytes": 2009342,
+          "encode_ns": 2862667,
+          "decode_ns": 985875,
+          "verify_ns": 452625,
+          "rejected": []
+        }
+      ]
+    },
+    "measurements": {
+      "cold.new.bytes": [
+        912278,
+        912278,
+        912278
+      ],
+      "cold.new.pack_ms": [
+        5.686,
+        6.5847,
+        169.0483
+      ],
+      "cold.new.restore_ms": [
+        4.8184,
+        5.606,
+        5.6418
+      ],
+      "cold.old.bytes": [
+        795618,
+        795618,
+        795618
+      ],
+      "cold.old.pack_ms": [
+        6.2928,
+        6.7851,
+        7.4494
+      ],
+      "cold.old.restore_ms": [
+        5.3292,
+        5.8765,
+        7.579
+      ],
+      "edit.ms": [
+        4.0442,
+        4.2135,
+        5.2415
+      ],
+      "edit.decoded": [
+        13386,
+        13386,
+        13386
+      ],
+      "pg.pack_ms": [
+        6.044,
+        6.5372,
+        7.3258
+      ],
+      "pg.bytes": [
+        816814,
+        816814,
+        816814
+      ],
+      "pg.first_bytes": [
+        220389,
+        220389,
+        220389
+      ],
+      "pg.restore_ms": [
+        5.2055,
+        5.4376,
+        6.2311
+      ],
+      "proof.create_ms": [
+        51.8704,
+        52.8911,
+        55.17
+      ],
+      "proof.bytes": [
+        725,
+        725,
+        725
+      ],
+      "proof.verify_ms": [
+        3.1847,
+        3.4842,
+        4.0594
+      ],
+      "indexed.pack_ms": [
+        4.8917,
+        5.3156,
+        6.1336
+      ],
+      "indexed.bytes": [
+        902685,
+        902685,
+        902685
+      ],
+      "indexed.restore_ms": [
+        4.1695,
+        4.6012,
+        5.2581
+      ],
+      "dense.pack_ms": [
+        28.517,
+        30.108,
+        34.7175
+      ],
+      "dense.bytes": [
+        878981,
+        878981,
+        878981
+      ],
+      "dense.restore_ms": [
+        4.4837,
+        4.7908,
+        5.3534
+      ],
+      "size.pack_ms": [
+        222.6463,
+        227.9656,
+        245.7437
+      ],
+      "size.bytes": [
+        795279,
+        795279,
+        795279
+      ],
+      "size.restore_ms": [
+        4.4273,
+        4.7361,
+        6.8768
+      ],
+      "balanced.pack_ms": [
+        222.6282,
+        228.295,
+        248.1054
+      ],
+      "balanced.bytes": [
+        934174,
+        934174,
+        934174
+      ],
+      "balanced.restore_ms": [
+        4.5627,
+        5.0501,
+        33.559
+      ],
+      "same.old.bytes": [
+        380,
+        380,
+        380
+      ],
+      "same.old.pack_ms": [
+        5.6229,
+        6.1404,
+        7.4972
+      ],
+      "same.old.restore_ms": [
+        5.0617,
+        5.6314,
+        7.26
+      ],
+      "same.new.bytes": [
+        395,
+        395,
+        395
+      ],
+      "same.new.pack_ms": [
+        4.025,
+        4.4787,
+        4.8681
+      ],
+      "same.new.restore_ms": [
+        4.8494,
+        5.1001,
+        6.0594
+      ],
+      "repartition.new.bytes": [
+        480,
+        480,
+        480
+      ],
+      "repartition.new.pack_ms": [
+        3.9619,
+        4.2666,
+        4.8856
+      ],
+      "repartition.new.restore_ms": [
+        4.9097,
+        5.3273,
+        5.9752
+      ],
+      "repartition.old.bytes": [
+        802296,
+        802296,
+        802296
+      ],
+      "repartition.old.pack_ms": [
+        6.1824,
+        6.5829,
+        12.5938
+      ],
+      "repartition.old.restore_ms": [
+        5.2388,
+        5.3329,
+        6.2203
+      ],
+      "shift.old.bytes": [
+        790023,
+        790023,
+        790023
+      ],
+      "shift.old.pack_ms": [
+        5.9825,
+        6.4161,
+        7.0351
+      ],
+      "shift.old.restore_ms": [
+        5.0018,
+        5.5268,
+        5.6963
+      ],
+      "shift.new.bytes": [
+        20608,
+        20608,
+        20608
+      ],
+      "shift.new.pack_ms": [
+        4.2965,
+        4.6289,
+        5.2762
+      ],
+      "shift.new.restore_ms": [
+        4.9833,
+        5.3615,
+        6.1379
+      ],
+      "append.new.bytes": [
+        69193,
+        69193,
+        69193
+      ],
+      "append.new.pack_ms": [
+        4.5086,
+        5.0684,
+        15.277
+      ],
+      "append.new.restore_ms": [
+        5.0282,
+        6.3253,
+        17.7193
+      ],
+      "append.old.bytes": [
+        854980,
+        854980,
+        854980
+      ],
+      "append.old.pack_ms": [
+        6.6012,
+        7.1681,
+        21.6768
+      ],
+      "append.old.restore_ms": [
+        5.4402,
+        5.8758,
+        11.0883
+      ],
+      "insert.old.bytes": [
+        807665,
+        807665,
+        807665
+      ],
+      "insert.old.pack_ms": [
+        6.1614,
+        6.6302,
+        11.9013
+      ],
+      "insert.old.restore_ms": [
+        5.135,
+        5.7425,
+        9.5595
+      ],
+      "insert.new.bytes": [
+        19677,
+        19677,
+        19677
+      ],
+      "insert.new.pack_ms": [
+        4.7278,
+        4.8691,
+        5.1965
+      ],
+      "insert.new.restore_ms": [
+        5.1315,
+        5.5277,
+        7.936
+      ],
+      "unrelated.new.bytes": [
+        902447,
+        902447,
+        902447
+      ],
+      "unrelated.new.pack_ms": [
+        5.879,
+        6.6324,
+        7.4065
+      ],
+      "unrelated.new.restore_ms": [
+        5.3287,
+        6.1928,
+        8.0385
+      ],
+      "unrelated.old.bytes": [
+        544689,
+        544689,
+        544689
+      ],
+      "unrelated.old.pack_ms": [
+        8.5314,
+        9.1834,
+        9.8297
+      ],
+      "unrelated.old.restore_ms": [
+        5.2649,
+        5.5975,
+        6.1819
+      ]
+    }
+  },
+  "doc-bf16": {
+    "k_sha256": "c5d5053853b5bef52fae050ea8da9a8c105d16f474a7174da2ff842b9b746ff8",
+    "v_sha256": "e3a9a7cc4248cfe33d7999f2e48e0e24272404178544bca60a95f78885006a45",
+    "size_last_profile": {
+      "chosen": "dense",
+      "sha256": "2edfaa79de45f39610c24d0a3b2aaeb3472949cf3750f99895e30e3999ae9937",
+      "directory_root": "49b9deaa435671bb87e48f6736ae486bde7cdaf84c6152bee4af99d7f526d05b",
+      "candidates": [
+        {
+          "codec": "plain",
+          "encoded_bytes": 675491,
+          "granularity": 1048576,
+          "work_bytes": 3821219,
+          "encode_ns": 1366875,
+          "decode_ns": 734416,
+          "verify_ns": 260875,
+          "rejected": []
+        },
+        {
+          "codec": "subblocks",
+          "encoded_bytes": 722441,
+          "granularity": 16384,
+          "work_bytes": 1808393,
+          "encode_ns": 2690375,
+          "decode_ns": 978916,
+          "verify_ns": 277458,
+          "rejected": []
+        },
+        {
+          "codec": "indexed",
+          "encoded_bytes": 722569,
+          "granularity": 16384,
+          "work_bytes": 1808521,
+          "encode_ns": 2421709,
+          "decode_ns": 720250,
+          "verify_ns": 278792,
+          "rejected": []
+        },
+        {
+          "codec": "dense",
+          "encoded_bytes": 668209,
+          "granularity": 32768,
+          "work_bytes": 1784625,
+          "encode_ns": 51026000,
+          "decode_ns": 727417,
+          "verify_ns": 258459,
+          "rejected": []
+        },
+        {
+          "codec": "fine",
+          "encoded_bytes": 750803,
+          "granularity": 4096,
+          "work_bytes": 1826003,
+          "encode_ns": 2847708,
+          "decode_ns": 983500,
+          "verify_ns": 286334,
+          "rejected": []
+        }
+      ]
+    },
+    "balanced_last_profile": {
+      "chosen": "fine",
+      "sha256": "22e0f22e5298c5286f5740022c51d8d7dba918fcc25f4c593a9a02617bec7058",
+      "directory_root": "1724c8fe9ef3fc4f3d5acac42887d4cfc6ff844800035cecdf20129a80ebee7c",
+      "candidates": [
+        {
+          "codec": "plain",
+          "encoded_bytes": 675491,
+          "granularity": 1048576,
+          "work_bytes": 3821219,
+          "encode_ns": 1386166,
+          "decode_ns": 736750,
+          "verify_ns": 260292,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "subblocks",
+          "encoded_bytes": 722441,
+          "granularity": 16384,
+          "work_bytes": 1808393,
+          "encode_ns": 2528792,
+          "decode_ns": 940209,
+          "verify_ns": 275708,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "indexed",
+          "encoded_bytes": 722569,
+          "granularity": 16384,
+          "work_bytes": 1808521,
+          "encode_ns": 2460375,
+          "decode_ns": 716958,
+          "verify_ns": 275542,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "dense",
+          "encoded_bytes": 668209,
+          "granularity": 32768,
+          "work_bytes": 1784625,
+          "encode_ns": 51127209,
+          "decode_ns": 717709,
+          "verify_ns": 260083,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "fine",
+          "encoded_bytes": 750803,
+          "granularity": 4096,
+          "work_bytes": 1826003,
+          "encode_ns": 2849000,
+          "decode_ns": 1023750,
+          "verify_ns": 286500,
+          "rejected": []
+        }
+      ]
+    },
+    "measurements": {
+      "cold.new.bytes": [
+        732342,
+        732342,
+        732342
+      ],
+      "cold.new.pack_ms": [
+        6.8115,
+        7.1505,
+        10.2506
+      ],
+      "cold.new.restore_ms": [
+        5.1401,
+        5.5528,
+        6.4426
+      ],
+      "cold.old.bytes": [
+        603146,
+        603146,
+        603146
+      ],
+      "cold.old.pack_ms": [
+        6.3466,
+        7.0511,
+        8.5027
+      ],
+      "cold.old.restore_ms": [
+        4.9357,
+        5.8109,
+        9.088
+      ],
+      "edit.ms": [
+        3.9107,
+        4.3966,
+        6.3286
+      ],
+      "edit.decoded": [
+        28202,
+        28202,
+        28202
+      ],
+      "pg.pack_ms": [
+        6.5159,
+        6.9253,
+        7.4646
+      ],
+      "pg.bytes": [
+        680034,
+        680034,
+        680034
+      ],
+      "pg.first_bytes": [
+        274371,
+        274371,
+        274371
+      ],
+      "pg.restore_ms": [
+        5.2799,
+        5.6723,
+        5.9713
+      ],
+      "proof.create_ms": [
+        51.8223,
+        52.5567,
+        56.4153
+      ],
+      "proof.bytes": [
+        725,
+        725,
+        725
+      ],
+      "proof.verify_ms": [
+        3.2382,
+        3.4525,
+        3.8137
+      ],
+      "indexed.pack_ms": [
+        5.8649,
+        6.134,
+        6.8198
+      ],
+      "indexed.bytes": [
+        722601,
+        722601,
+        722601
+      ],
+      "indexed.restore_ms": [
+        4.303,
+        4.4813,
+        4.6685
+      ],
+      "dense.pack_ms": [
+        55.2921,
+        55.756,
+        57.4549
+      ],
+      "dense.bytes": [
+        668241,
+        668241,
+        668241
+      ],
+      "dense.restore_ms": [
+        4.2544,
+        4.41,
+        4.7567
+      ],
+      "size.pack_ms": [
+        400.6552,
+        402.6695,
+        413.1925
+      ],
+      "size.bytes": [
+        668241,
+        668241,
+        668241
+      ],
+      "size.restore_ms": [
+        4.4716,
+        4.6715,
+        4.9498
+      ],
+      "balanced.pack_ms": [
+        400.5049,
+        402.3897,
+        406.4077
+      ],
+      "balanced.bytes": [
+        750835,
+        750835,
+        750835
+      ],
+      "balanced.restore_ms": [
+        4.7996,
+        4.9464,
+        5.5318
+      ],
+      "same.old.bytes": [
+        381,
+        381,
+        381
+      ],
+      "same.old.pack_ms": [
+        5.6407,
+        6.1028,
+        8.6235
+      ],
+      "same.old.restore_ms": [
+        5.1288,
+        5.5318,
+        5.9485
+      ],
+      "same.new.bytes": [
+        396,
+        396,
+        396
+      ],
+      "same.new.pack_ms": [
+        3.9034,
+        4.1177,
+        5.0028
+      ],
+      "same.new.restore_ms": [
+        4.8985,
+        5.3113,
+        7.622
+      ],
+      "repartition.new.bytes": [
+        482,
+        482,
+        482
+      ],
+      "repartition.new.pack_ms": [
+        3.655,
+        4.0825,
+        4.7924
+      ],
+      "repartition.new.restore_ms": [
+        5.0075,
+        5.3638,
+        5.5938
+      ],
+      "repartition.old.bytes": [
+        609794,
+        609794,
+        609794
+      ],
+      "repartition.old.pack_ms": [
+        6.6266,
+        6.7548,
+        7.3914
+      ],
+      "repartition.old.restore_ms": [
+        5.1936,
+        5.3298,
+        5.6347
+      ],
+      "shift.old.bytes": [
+        601867,
+        601867,
+        601867
+      ],
+      "shift.old.pack_ms": [
+        6.354,
+        6.5918,
+        7.0557
+      ],
+      "shift.old.restore_ms": [
+        5.1517,
+        5.4537,
+        5.8209
+      ],
+      "shift.new.bytes": [
+        14339,
+        14339,
+        14339
+      ],
+      "shift.new.pack_ms": [
+        4.0845,
+        4.4809,
+        4.7184
+      ],
+      "shift.new.restore_ms": [
+        5.0387,
+        5.1467,
+        5.542
+      ],
+      "append.new.bytes": [
+        50529,
+        50529,
+        50529
+      ],
+      "append.new.pack_ms": [
+        4.0984,
+        4.576,
+        5.1002
+      ],
+      "append.new.restore_ms": [
+        5.1744,
+        5.5163,
+        6.0164
+      ],
+      "append.old.bytes": [
+        650344,
+        650344,
+        650344
+      ],
+      "append.old.pack_ms": [
+        6.7165,
+        7.4298,
+        7.9113
+      ],
+      "append.old.restore_ms": [
+        5.2185,
+        5.6736,
+        6.0008
+      ],
+      "insert.old.bytes": [
+        612746,
+        612746,
+        612746
+      ],
+      "insert.old.pack_ms": [
+        6.6436,
+        6.8937,
+        8.0567
+      ],
+      "insert.old.restore_ms": [
+        5.1592,
+        5.679,
+        6.3075
+      ],
+      "insert.new.bytes": [
+        27427,
+        27427,
+        27427
+      ],
+      "insert.new.pack_ms": [
+        4.1811,
+        4.6114,
+        7.1038
+      ],
+      "insert.new.restore_ms": [
+        4.8605,
+        5.5056,
+        6.0388
+      ],
+      "unrelated.new.bytes": [
+        738268,
+        738268,
+        738268
+      ],
+      "unrelated.new.pack_ms": [
+        6.9622,
+        7.3458,
+        7.6282
+      ],
+      "unrelated.new.restore_ms": [
+        5.3387,
+        5.9063,
+        6.2648
+      ],
+      "unrelated.old.bytes": [
+        445704,
+        445704,
+        445704
+      ],
+      "unrelated.old.pack_ms": [
+        8.9584,
+        9.3181,
+        10.2248
+      ],
+      "unrelated.old.restore_ms": [
+        5.0183,
+        5.511,
+        5.8952
+      ]
+    }
+  },
+  "phi-f16": {
+    "k_sha256": "1f1d773e257eadaf88042d529384e5fb38099847b7c06a0b77bc4424f71624f6",
+    "v_sha256": "966f80e57089ff11a9a9b8d18959ddbcc76e16e93101b082f6694d07e2cdd911",
+    "size_last_profile": {
+      "chosen": "plain",
+      "sha256": "7f23d15f8aafa6981432263a2445d22227411fc71199c160017fa12bdd0bc10a",
+      "directory_root": null,
+      "candidates": [
+        {
+          "codec": "plain",
+          "encoded_bytes": 676503,
+          "granularity": 1048576,
+          "work_bytes": 3822231,
+          "encode_ns": 931791,
+          "decode_ns": 634375,
+          "verify_ns": 258291,
+          "rejected": []
+        },
+        {
+          "codec": "subblocks",
+          "encoded_bytes": 909792,
+          "granularity": 16384,
+          "work_bytes": 1995744,
+          "encode_ns": 1608041,
+          "decode_ns": 811584,
+          "verify_ns": 348792,
+          "rejected": []
+        },
+        {
+          "codec": "indexed",
+          "encoded_bytes": 909920,
+          "granularity": 16384,
+          "work_bytes": 1995872,
+          "encode_ns": 1522542,
+          "decode_ns": 624084,
+          "verify_ns": 347208,
+          "rejected": []
+        },
+        {
+          "codec": "dense",
+          "encoded_bytes": 759018,
+          "granularity": 32768,
+          "work_bytes": 1875434,
+          "encode_ns": 24269417,
+          "decode_ns": 614667,
+          "verify_ns": 289666,
+          "rejected": []
+        },
+        {
+          "codec": "fine",
+          "encoded_bytes": 933340,
+          "granularity": 4096,
+          "work_bytes": 2008540,
+          "encode_ns": 2068500,
+          "decode_ns": 893750,
+          "verify_ns": 355875,
+          "rejected": []
+        }
+      ]
+    },
+    "balanced_last_profile": {
+      "chosen": "fine",
+      "sha256": "2507ddd1e140e9b6d2470c8cd2dddcd0676c2201917e6738af408ad603355579",
+      "directory_root": "63e84a767c6b32f915d1eb1654585d1db69cc6661e0803f2c6e6d0244bd61f31",
+      "candidates": [
+        {
+          "codec": "plain",
+          "encoded_bytes": 676503,
+          "granularity": 1048576,
+          "work_bytes": 3822231,
+          "encode_ns": 932750,
+          "decode_ns": 636208,
+          "verify_ns": 258000,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "subblocks",
+          "encoded_bytes": 909792,
+          "granularity": 16384,
+          "work_bytes": 1995744,
+          "encode_ns": 1610333,
+          "decode_ns": 847334,
+          "verify_ns": 347041,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "indexed",
+          "encoded_bytes": 909920,
+          "granularity": 16384,
+          "work_bytes": 1995872,
+          "encode_ns": 1582834,
+          "decode_ns": 648208,
+          "verify_ns": 349833,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "dense",
+          "encoded_bytes": 759018,
+          "granularity": 32768,
+          "work_bytes": 1875434,
+          "encode_ns": 24332625,
+          "decode_ns": 616708,
+          "verify_ns": 289875,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "fine",
+          "encoded_bytes": 933340,
+          "granularity": 4096,
+          "work_bytes": 2008540,
+          "encode_ns": 2085958,
+          "decode_ns": 914750,
+          "verify_ns": 358625,
+          "rejected": []
+        }
+      ]
+    },
+    "measurements": {
+      "cold.new.bytes": [
+        897999,
+        897999,
+        897999
+      ],
+      "cold.new.pack_ms": [
+        5.9695,
+        6.3536,
+        6.6197
+      ],
+      "cold.new.restore_ms": [
+        5.4888,
+        5.7648,
+        10.135
+      ],
+      "cold.old.bytes": [
+        519529,
+        519529,
+        519529
+      ],
+      "cold.old.pack_ms": [
+        6.4252,
+        6.9523,
+        13.8776
+      ],
+      "cold.old.restore_ms": [
+        5.3892,
+        5.516,
+        6.8137
+      ],
+      "edit.ms": [
+        4.0176,
+        4.1739,
+        5.103
+      ],
+      "edit.decoded": [
+        27526,
+        27526,
+        27526
+      ],
+      "pg.pack_ms": [
+        6.0448,
+        6.579,
+        7.4981
+      ],
+      "pg.bytes": [
+        529563,
+        529563,
+        529563
+      ],
+      "pg.first_bytes": [
+        111759,
+        111759,
+        111759
+      ],
+      "pg.restore_ms": [
+        4.9209,
+        5.2703,
+        5.4278
+      ],
+      "proof.create_ms": [
+        51.6337,
+        52.3169,
+        53.7634
+      ],
+      "proof.bytes": [
+        725,
+        725,
+        725
+      ],
+      "proof.verify_ms": [
+        3.2043,
+        3.4148,
+        3.591
+      ],
+      "indexed.pack_ms": [
+        4.8838,
+        4.939,
+        5.5198
+      ],
+      "indexed.bytes": [
+        909952,
+        909952,
+        909952
+      ],
+      "indexed.restore_ms": [
+        3.8884,
+        4.2279,
+        4.6503
+      ],
+      "dense.pack_ms": [
+        28.2133,
+        28.7243,
+        30.5207
+      ],
+      "dense.bytes": [
+        759050,
+        759050,
+        759050
+      ],
+      "dense.restore_ms": [
+        4.184,
+        4.4422,
+        4.7648
+      ],
+      "size.pack_ms": [
+        219.3276,
+        221.1522,
+        227.4917
+      ],
+      "size.bytes": [
+        676535,
+        676535,
+        676535
+      ],
+      "size.restore_ms": [
+        4.288,
+        4.5007,
+        5.3631
+      ],
+      "balanced.pack_ms": [
+        219.8793,
+        221.613,
+        228.0781
+      ],
+      "balanced.bytes": [
+        933372,
+        933372,
+        933372
+      ],
+      "balanced.restore_ms": [
+        4.6621,
+        4.9925,
+        5.4158
+      ],
+      "same.old.bytes": [
+        380,
+        380,
+        380
+      ],
+      "same.old.pack_ms": [
+        5.451,
+        5.8824,
+        6.2482
+      ],
+      "same.old.restore_ms": [
+        5.0501,
+        5.2806,
+        5.9998
+      ],
+      "same.new.bytes": [
+        395,
+        395,
+        395
+      ],
+      "same.new.pack_ms": [
+        4.047,
+        4.3519,
+        4.4579
+      ],
+      "same.new.restore_ms": [
+        4.8032,
+        5.2252,
+        5.7686
+      ],
+      "repartition.new.bytes": [
+        480,
+        480,
+        480
+      ],
+      "repartition.new.pack_ms": [
+        3.9043,
+        4.059,
+        4.548
+      ],
+      "repartition.new.restore_ms": [
+        4.8952,
+        5.1774,
+        5.8647
+      ],
+      "repartition.old.bytes": [
+        527670,
+        527670,
+        527670
+      ],
+      "repartition.old.pack_ms": [
+        6.1348,
+        6.3327,
+        6.8431
+      ],
+      "repartition.old.restore_ms": [
+        4.8678,
+        5.2494,
+        5.6129
+      ],
+      "shift.old.bytes": [
+        518146,
+        518146,
+        518146
+      ],
+      "shift.old.pack_ms": [
+        6.2417,
+        6.3977,
+        6.9472
+      ],
+      "shift.old.restore_ms": [
+        5.2618,
+        5.5027,
+        5.6207
+      ],
+      "shift.new.bytes": [
+        36659,
+        36659,
+        36659
+      ],
+      "shift.new.pack_ms": [
+        4.3543,
+        4.6424,
+        5.0098
+      ],
+      "shift.new.restore_ms": [
+        4.9718,
+        5.054,
+        5.2182
+      ],
+      "append.new.bytes": [
+        78745,
+        78745,
+        78745
+      ],
+      "append.new.pack_ms": [
+        4.6535,
+        5.0588,
+        7.5428
+      ],
+      "append.new.restore_ms": [
+        5.2408,
+        5.4145,
+        9.826
+      ],
+      "append.old.bytes": [
+        567571,
+        567571,
+        567571
+      ],
+      "append.old.pack_ms": [
+        6.3054,
+        6.9795,
+        9.3585
+      ],
+      "append.old.restore_ms": [
+        5.2402,
+        5.6488,
+        6.1454
+      ],
+      "insert.old.bytes": [
+        531203,
+        531203,
+        531203
+      ],
+      "insert.old.pack_ms": [
+        6.373,
+        6.5113,
+        6.9846
+      ],
+      "insert.old.restore_ms": [
+        4.7451,
+        5.4193,
+        6.0686
+      ],
+      "insert.new.bytes": [
+        24587,
+        24587,
+        24587
+      ],
+      "insert.new.pack_ms": [
+        4.1672,
+        4.52,
+        4.9992
+      ],
+      "insert.new.restore_ms": [
+        4.7773,
+        5.3715,
+        5.3995
+      ],
+      "unrelated.new.bytes": [
+        35248,
+        35248,
+        35248
+      ],
+      "unrelated.new.pack_ms": [
+        4.2004,
+        4.7912,
+        5.0826
+      ],
+      "unrelated.new.restore_ms": [
+        3.5217,
+        3.894,
+        4.5702
+      ],
+      "unrelated.old.bytes": [
+        20083,
+        20083,
+        20083
+      ],
+      "unrelated.old.pack_ms": [
+        8.179,
+        8.6676,
+        8.8563
+      ],
+      "unrelated.old.restore_ms": [
+        4.9944,
+        5.3005,
+        6.7305
+      ]
+    }
+  },
+  "phi-bf16": {
+    "k_sha256": "a617fe85b678f9d27b6b34f15a50d67bdeaca749473800d133c2280fee67eddc",
+    "v_sha256": "ea62d88155a289a913cac6abad60f76714070c05697ff7d620c620e63d4cb0c7",
+    "size_last_profile": {
+      "chosen": "plain",
+      "sha256": "a9443c72033c21c837213ccc01c132affb59335aa5dbfffa5ff75911dde0664e",
+      "directory_root": null,
+      "candidates": [
+        {
+          "codec": "plain",
+          "encoded_bytes": 397485,
+          "granularity": 1048576,
+          "work_bytes": 3543213,
+          "encode_ns": 1664167,
+          "decode_ns": 791291,
+          "verify_ns": 153667,
+          "rejected": []
+        },
+        {
+          "codec": "subblocks",
+          "encoded_bytes": 726152,
+          "granularity": 16384,
+          "work_bytes": 1812104,
+          "encode_ns": 2660416,
+          "decode_ns": 964625,
+          "verify_ns": 280375,
+          "rejected": []
+        },
+        {
+          "codec": "indexed",
+          "encoded_bytes": 726280,
+          "granularity": 16384,
+          "work_bytes": 1812232,
+          "encode_ns": 2471541,
+          "decode_ns": 731125,
+          "verify_ns": 282083,
+          "rejected": []
+        },
+        {
+          "codec": "dense",
+          "encoded_bytes": 566569,
+          "granularity": 32768,
+          "work_bytes": 1682985,
+          "encode_ns": 60082750,
+          "decode_ns": 673625,
+          "verify_ns": 218750,
+          "rejected": []
+        },
+        {
+          "codec": "fine",
+          "encoded_bytes": 747147,
+          "granularity": 4096,
+          "work_bytes": 1822347,
+          "encode_ns": 2764500,
+          "decode_ns": 976375,
+          "verify_ns": 284959,
+          "rejected": []
+        }
+      ]
+    },
+    "balanced_last_profile": {
+      "chosen": "fine",
+      "sha256": "58f9113848d21325475991461c06c6c31b81e5345b49072048540f5e34fc079e",
+      "directory_root": "cb9483295c067eb225d54272dd71f9577a325d5efcca491a14b7b5c8a553272f",
+      "candidates": [
+        {
+          "codec": "plain",
+          "encoded_bytes": 397485,
+          "granularity": 1048576,
+          "work_bytes": 3543213,
+          "encode_ns": 1555792,
+          "decode_ns": 729209,
+          "verify_ns": 151666,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "subblocks",
+          "encoded_bytes": 726152,
+          "granularity": 16384,
+          "work_bytes": 1812104,
+          "encode_ns": 2502125,
+          "decode_ns": 942542,
+          "verify_ns": 277042,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "indexed",
+          "encoded_bytes": 726280,
+          "granularity": 16384,
+          "work_bytes": 1812232,
+          "encode_ns": 2275417,
+          "decode_ns": 726500,
+          "verify_ns": 279542,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "dense",
+          "encoded_bytes": 566569,
+          "granularity": 32768,
+          "work_bytes": 1682985,
+          "encode_ns": 57783833,
+          "decode_ns": 678917,
+          "verify_ns": 216084,
+          "rejected": [
+            "random_access_granularity"
+          ]
+        },
+        {
+          "codec": "fine",
+          "encoded_bytes": 747147,
+          "granularity": 4096,
+          "work_bytes": 1822347,
+          "encode_ns": 2739542,
+          "decode_ns": 980791,
+          "verify_ns": 287208,
+          "rejected": []
+        }
+      ]
+    },
+    "measurements": {
+      "cold.new.bytes": [
+        719778,
+        719778,
+        719778
+      ],
+      "cold.new.pack_ms": [
+        6.7035,
+        6.9304,
+        7.2447
+      ],
+      "cold.new.restore_ms": [
+        4.9045,
+        5.4259,
+        12.383
+      ],
+      "cold.old.bytes": [
+        389417,
+        389417,
+        389417
+      ],
+      "cold.old.pack_ms": [
+        6.257,
+        6.8007,
+        7.3897
+      ],
+      "cold.old.restore_ms": [
+        5.3383,
+        5.5518,
+        6.8286
+      ],
+      "edit.ms": [
+        3.6664,
+        4.2364,
+        5.155
+      ],
+      "edit.decoded": [
+        9392,
+        9392,
+        9392
+      ],
+      "pg.pack_ms": [
+        6.0584,
+        6.2875,
+        7.2938
+      ],
+      "pg.bytes": [
+        418532,
+        418532,
+        418532
+      ],
+      "pg.first_bytes": [
+        146252,
+        146252,
+        146252
+      ],
+      "pg.restore_ms": [
+        5.0242,
+        5.2706,
+        6.8588
+      ],
+      "proof.create_ms": [
+        51.7634,
+        52.5047,
+        56.254
+      ],
+      "proof.bytes": [
+        725,
+        725,
+        725
+      ],
+      "proof.verify_ms": [
+        3.296,
+        3.4064,
+        3.576
+      ],
+      "indexed.pack_ms": [
+        5.4546,
+        6.0268,
+        6.3117
+      ],
+      "indexed.bytes": [
+        726312,
+        726312,
+        726312
+      ],
+      "indexed.restore_ms": [
+        3.8348,
+        4.2339,
+        4.9192
+      ],
+      "dense.pack_ms": [
+        61.765,
+        62.3597,
+        64.0417
+      ],
+      "dense.bytes": [
+        566601,
+        566601,
+        566601
+      ],
+      "dense.restore_ms": [
+        4.4289,
+        4.7774,
+        5.5794
+      ],
+      "size.pack_ms": [
+        438.6322,
+        448.2507,
+        456.992
+      ],
+      "size.bytes": [
+        397517,
+        397517,
+        397517
+      ],
+      "size.restore_ms": [
+        4.4366,
+        4.9236,
+        5.6369
+      ],
+      "balanced.pack_ms": [
+        438.9619,
+        441.0696,
+        449.3873
+      ],
+      "balanced.bytes": [
+        747179,
+        747179,
+        747179
+      ],
+      "balanced.restore_ms": [
+        4.8174,
+        4.9592,
+        5.523
+      ],
+      "same.old.bytes": [
+        381,
+        381,
+        381
+      ],
+      "same.old.pack_ms": [
+        5.7662,
+        5.895,
+        6.7465
+      ],
+      "same.old.restore_ms": [
+        5.0778,
+        5.6206,
+        6.313
+      ],
+      "same.new.bytes": [
+        396,
+        396,
+        396
+      ],
+      "same.new.pack_ms": [
+        3.9121,
+        4.4535,
+        4.7125
+      ],
+      "same.new.restore_ms": [
+        5.0025,
+        5.2391,
+        7.7127
+      ],
+      "repartition.new.bytes": [
+        482,
+        482,
+        482
+      ],
+      "repartition.new.pack_ms": [
+        3.7052,
+        4.051,
+        4.6125
+      ],
+      "repartition.new.restore_ms": [
+        4.8948,
+        5.4785,
+        7.7861
+      ],
+      "repartition.old.bytes": [
+        394608,
+        394608,
+        394608
+      ],
+      "repartition.old.pack_ms": [
+        6.5756,
+        6.9739,
+        7.3596
+      ],
+      "repartition.old.restore_ms": [
+        4.971,
+        5.1815,
+        6.1702
+      ],
+      "shift.old.bytes": [
+        388619,
+        388619,
+        388619
+      ],
+      "shift.old.pack_ms": [
+        6.2343,
+        6.7848,
+        7.0551
+      ],
+      "shift.old.restore_ms": [
+        5.1981,
+        5.419,
+        5.5673
+      ],
+      "shift.new.bytes": [
+        16008,
+        16008,
+        16008
+      ],
+      "shift.new.pack_ms": [
+        4.1444,
+        4.3999,
+        4.8423
+      ],
+      "shift.new.restore_ms": [
+        4.8855,
+        5.0775,
+        5.7776
+      ],
+      "append.new.bytes": [
+        49408,
+        49408,
+        49408
+      ],
+      "append.new.pack_ms": [
+        4.2295,
+        4.8089,
+        4.9907
+      ],
+      "append.new.restore_ms": [
+        4.9519,
+        5.5975,
+        8.946
+      ],
+      "append.old.bytes": [
+        424713,
+        424713,
+        424713
+      ],
+      "append.old.pack_ms": [
+        6.8215,
+        7.1333,
+        9.1274
+      ],
+      "append.old.restore_ms": [
+        5.2013,
+        5.5132,
+        5.8937
+      ],
+      "insert.old.bytes": [
+        397286,
+        397286,
+        397286
+      ],
+      "insert.old.pack_ms": [
+        6.3898,
+        7.0163,
+        7.5113
+      ],
+      "insert.old.restore_ms": [
+        5.0206,
+        5.3502,
+        6.4204
+      ],
+      "insert.new.bytes": [
+        12782,
+        12782,
+        12782
+      ],
+      "insert.new.pack_ms": [
+        4.2802,
+        4.3371,
+        4.7962
+      ],
+      "insert.new.restore_ms": [
+        4.9058,
+        5.207,
+        5.8983
+      ],
+      "unrelated.new.bytes": [
+        30497,
+        30497,
+        30497
+      ],
+      "unrelated.new.pack_ms": [
+        4.3637,
+        4.738,
+        4.8795
+      ],
+      "unrelated.new.restore_ms": [
+        3.5633,
+        3.7381,
+        4.7082
+      ],
+      "unrelated.old.bytes": [
+        16040,
+        16040,
+        16040
+      ],
+      "unrelated.old.pack_ms": [
+        8.2376,
+        8.522,
+        8.8912
+      ],
+      "unrelated.old.restore_ms": [
+        4.8907,
+        5.1599,
+        5.8865
+      ]
+    }
+  }
+}

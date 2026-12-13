@@ -13,9 +13,21 @@ mod subblock;
 pub use subblock::{
     SubblockReader, encode_dense_indexed_subblocks, encode_indexed_subblocks, encode_subblocks,
 };
+pub(super) use subblock::{dimensions, fine};
 
 const MAGIC: &[u8; 8] = b"QATQNT16";
 const HEADER: usize = 8 + 1 + 1 + 4 + 32;
+
+// PB01 embeds only bounded NT16 records. Check the typed content id
+// before trusting an opaque copy from a pinned bundle.
+pub(super) fn matches_record(body: &[u8], ty: Dtype, n: usize, id: &[u8; 32]) -> bool {
+    body.len() > HEADER
+        && body.len() <= HEADER + n
+        && body.starts_with(MAGIC)
+        && body[8] == ty.id()
+        && body[10..14] == (n as u32).to_le_bytes()
+        && body[14..HEADER] == id[..]
+}
 
 /// Encode a nonempty little-endian f16 or bf16 block of at most 1 MiB.
 ///

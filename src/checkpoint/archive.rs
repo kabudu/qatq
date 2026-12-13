@@ -32,6 +32,7 @@ qatq checkpoint archive index <archive> <index-sha256> <range-index> [--parity-b
 qatq checkpoint archive recovery-report <archive> <range-index> <root-sha256> <name> <gap-bytes> [<first-block> <end-block> | <tensor> <first-token> <end-token>]
 qatq checkpoint archive range <archive> <range-index> <root-sha256> <name> <first-block> <end-block> <output>
 qatq checkpoint archive tensor-range <archive> <range-index> <root-sha256> <name> <tensor> <first-token> <end-token> <output>
+qatq checkpoint archive compact <archive> <index-sha256> <output> <name> [...]
 qatq checkpoint archive list <archive> <index-sha256>
 qatq checkpoint archive verify <archive> <index-sha256>
 qatq checkpoint archive read <archive> <index-sha256> <name> <block-index> <output>
@@ -203,6 +204,11 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
     let result = match args {
         [] | ["--help"] | ["-h"] => {
             println!("{HELP}");
+            return Ok(());
+        }
+        ["compact", path, sha, out, keep @ ..] => {
+            let archive = Archive::open(Path::new(path), sha).map_err(|e| e.to_string())?;
+            println!("{}", compact(archive, Path::new(out), keep)?);
             return Ok(());
         }
         ["pack", output, identity, snapshots @ ..] => {
@@ -588,18 +594,78 @@ fn pack(
             }
             index.snapshots.push(snapshot);
         }
-        validate_index(&index, offset)?;
-        let bytes = serde_json::to_vec(&index).map_err(|err| err.to_string())?;
-        if bytes.len() > MAX_FORMAT {
-            return Err("checkpoint archive index exceeds size limit".into());
+        hash = finish_archive(file, &index, offset)?;
+        Ok(())
+    })?;
+    Ok(hash)
+}
+
+fn finish_archive(file: &mut File, index: &Index, offset: u64) -> Result<String, String> {
+    validate_index(index, offset)?;
+    let bytes = serde_json::to_vec(index).map_err(|err| err.to_string())?;
+    if bytes.len() > MAX_FORMAT {
+        return Err("checkpoint archive index exceeds size limit".into());
+    }
+    let sha = <sha2::Sha256 as sha2::Digest>::digest(&bytes);
+    file.seek(SeekFrom::Start(offset)).map_err(io_error)?;
+    file.write_all(&bytes).map_err(io_error)?;
+    file.write_all(&(bytes.len() as u64).to_le_bytes())
+        .map_err(io_error)?;
+    file.write_all(&sha).map_err(io_error)?;
+    Ok(hex_digest(&sha))
+}
+
+// ARC1 authenticates decoded objects. Verify even the records copied intact.
+fn compact(mut archive: Archive, output: &Path, keep: &[&str]) -> Result<String, String> {
+    let selected: HashSet<_> = keep.iter().copied().collect();
+    let index = &mut archive.index;
+    index
+        .snapshots
+        .retain(|s| selected.contains(s.name.as_str()));
+    if keep.is_empty() || index.snapshots.len() != keep.len() {
+        return Err("unknown or duplicate snapshot".into());
+    }
+    let used: HashSet<_> = index
+        .snapshots
+        .iter()
+        .flat_map(|s| s.blocks.iter().map(|b| b.object))
+        .collect();
+    let mut ids = HashMap::new();
+    let mut hash = String::new();
+    write_staged(output, false, |file| {
+        file.write_all(MAGIC).map_err(io_error)?;
+        let mut offset = MAGIC.len() as u64;
+        let mut objects = Vec::new();
+        for (id, obj) in index.objects.iter().enumerate() {
+            if !used.contains(&id) {
+                continue;
+            }
+            let checked = checked_object(&mut archive.file, &index.objects, id)?;
+            let base = obj.base.and_then(|b| ids.get(&b).copied());
+            let bytes = if obj.base.is_some() && base.is_none() {
+                encode_object(&checked.raw, obj.dtype)?
+            } else {
+                checked.encoded
+            };
+            file.write_all(&bytes).map_err(io_error)?;
+            ids.insert(id, objects.len());
+            objects.push(Object {
+                digest: obj.digest.clone(),
+                dtype: obj.dtype,
+                len: obj.len,
+                offset,
+                encoded_len: bytes.len(),
+                base,
+            });
+            offset += bytes.len() as u64;
         }
-        let sha = <sha2::Sha256 as sha2::Digest>::digest(&bytes);
-        file.seek(SeekFrom::Start(offset)).map_err(io_error)?;
-        file.write_all(&bytes).map_err(io_error)?;
-        file.write_all(&(bytes.len() as u64).to_le_bytes())
-            .map_err(io_error)?;
-        file.write_all(&sha).map_err(io_error)?;
-        hash = hex_digest(&sha);
+        for s in &mut index.snapshots {
+            for b in &mut s.blocks {
+                b.object = ids[&b.object];
+            }
+        }
+        index.objects = objects;
+        hash = finish_archive(file, index, offset)?;
         Ok(())
     })?;
     Ok(hash)

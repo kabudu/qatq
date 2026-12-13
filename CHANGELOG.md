@@ -4,6 +4,27 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-13
+
+### Added
+
+- Add `portable select` and `resolve` for v1-based checkpoint selection, with separate cold, aligned append and repartitioned append benchmarks.
+- Report the profiler process peak RSS on macOS and Linux and support an optional publication threshold.
+- Add opt-in content-defined f16 and bf16 bundles with standalone or one-base restore.
+- Compose compressed ranges and compact existing archives by snapshot name.
+- Inspect independently verified sign, exponent and mantissa planes before exact restore.
+- Prove arbitrary value ranges against a trusted root without sending a full index.
+- Profile existing native codecs under explicit constraints. See [usage, costs and limits](docs/CHECKPOINT_V0_8.md).
+
+### Changed
+
+- Give concurrent checkpoint writes distinct staging names while retaining atomic publication.
+
+### Security
+
+- Replace pre-release PF01 with seeded PF02 range proofs. Producers must regenerate roots with a private key. Old unblinded proofs are rejected.
+- Extend sanitizer fuzzing to 1 MiB inputs, file parsers, strided edits, selection and archive compaction.
+
 ## 0.7.6 - 2026-12-11
 
 ### Added
