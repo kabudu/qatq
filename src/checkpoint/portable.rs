@@ -1,5 +1,13 @@
 //! Opt-in, local, content-defined checkpoints of canonical little-endian tensors.
 //! Supply SHA-256 pins from trusted metadata. The digest covers the entire file.
+pub mod progressive;
+fn kind16(s: &str) -> Result<TensorDType, String> {
+    match s {
+        "f16" => Ok(TensorDType::F16),
+        "bf16" => Ok(TensorDType::BF16),
+        _ => Err("expected f16 or bf16".into()),
+    }
+}
 pub mod edit;
 use super::{
     Dtype, Layout, MAX_BLOCKS, MAX_FORMAT, block_sha256, digest, is_digest, native, read_bounded,
@@ -278,6 +286,9 @@ const HELP: &str =
     "qatq checkpoint portable pack <layout.json> <raw> <out> [--base <bundle> <sha256>]
 qatq checkpoint portable restore <bundle> <sha256> <out> [--base <bundle> <sha256>]
 qatq checkpoint portable edit <layout> <parts.json> <out> <source> <sha256> [...]
+qatq checkpoint portable progressive encode <f16|bf16> <raw> <out>
+qatq checkpoint portable progressive inspect <file> <header-pin> <1|2|3>
+qatq checkpoint portable progressive restore <file> <header-pin> <out>
 qatq checkpoint portable layout <bundle> <sha256> <out> [--base <bundle> <sha256>]";
 
 pub(super) fn run(args: &[&str]) -> Result<(), String> {
@@ -287,6 +298,9 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
     }
     if let ["edit", rest @ ..] = args {
         return edit::run(rest);
+    }
+    if let ["progressive", rest @ ..] = args {
+        return progressive::run(rest);
     }
     let data;
     let (args, base) = if let [cmd @ .., "--base", path, sha] = args {

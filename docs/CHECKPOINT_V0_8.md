@@ -12,7 +12,7 @@ PermeantOS owns inventory exchange, migration, scheduling and cutover.
   Verify pinned bases, cold fallback, identity and token spans.
 - [x] M2 Slice, split, concatenate, replace, extract heads and layers,
   repartition and compact retained archive snapshots. Count actual decode work.
-- [ ] M3 Progressive sign/exponent and mantissa streams, explicit incomplete
+- [x] M3 Progressive sign/exponent and mantissa streams, explicit incomplete
   inspection and exact verified restore.
 - [ ] M4 Compact Merkle proofs for arbitrary value ranges, standalone
   verification and equality across compatible artifacts.

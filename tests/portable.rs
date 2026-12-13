@@ -207,3 +207,55 @@ fn edit_ranges() {
     );
     f.absent("invalid");
 }
+#[test]
+fn progressive_all_words() {
+    let f = Fixture::new();
+    let raw: Vec<u8> = (0..=u16::MAX)
+        .chain([1, 2, 3])
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    f.put("raw", &raw);
+    for ty in ["f16", "bf16"] {
+        let pin = pass(f.run(&["portable", "progressive", "encode", ty, "raw", ty]));
+        let pin = pin.trim();
+        let bytes = f.get(ty);
+        let mut reader =
+            qatq::checkpoint::portable::progressive::Reader::open(bytes.as_slice(), pin).unwrap();
+        for level in 1..=3 {
+            let status = reader.advance().unwrap();
+            assert_eq!(status.negative_signs, 32768);
+            assert_eq!(status.complete, level == 3);
+            f.put("prefix", &bytes[..status.bytes_read]);
+            let result: Value = serde_json::from_str(&pass(f.run(&[
+                "portable",
+                "progressive",
+                "inspect",
+                "prefix",
+                pin,
+                &level.to_string(),
+            ])))
+            .unwrap();
+            assert_eq!(result["complete"], level == 3);
+            if level != 3 {
+                assert!(
+                    !f.run(&["portable", "progressive", "restore", "prefix", pin, "bad"])
+                        .status
+                        .success()
+                );
+                f.absent("bad")
+            }
+            let mut damaged = bytes.clone();
+            damaged[status.bytes_read - 1] ^= 1;
+            f.put("damaged", &damaged);
+            fail(
+                f.run(&["portable", "progressive", "restore", "damaged", pin, "bad"]),
+                "digest",
+            );
+            f.absent("bad");
+        }
+        assert_eq!(reader.restore().unwrap(), raw);
+        pass(f.run(&["portable", "progressive", "restore", ty, pin, "out"]));
+        assert_eq!(f.get("out"), raw);
+        fs::remove_file(f.0.join("out")).unwrap();
+    }
+}
