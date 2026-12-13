@@ -35,6 +35,11 @@ or translate observed KV distortion into mathematical separation automatically.
 
 ## Portable checkpoints in development (0.8.0)
 
+Start with `qatq checkpoint portable select` for an existing v1 base. It
+preserves the conventional cold and aligned-append paths. On shifted data it
+can reduce new bytes at the cost of extra local compute. Use `resolve` for
+the selected artifact. See [matched measurements](docs/CHECKPOINT_V0_8.md#matched-comparison).
+
 Use [the portable checkpoint guide](docs/CHECKPOINT_V0_8.md) for shifted
 window reuse, editing compressed tensors, archive compaction, progressive
 inspection, range proofs and measured codec selection. Build this checkout

@@ -768,9 +768,28 @@ fn selection_lifecycle() {
         ]));
         assert_eq!(f.get(out), bytes);
     };
-    check("same", &raw, "manifest");
+    check("same", &raw, "portable");
     raw.rotate_left(62);
     check("shift", &raw, "portable");
+    let pinned = hash(&f.get("shift"));
+    fail(
+        f.run(&[
+            "portable", "resolve", "shift", &pinned, "id", "store", "invalid",
+        ]),
+        "requires --base",
+    );
+    f.put(
+        "other-id",
+        identity().to_string().replace("pinned-test", "other"),
+    );
+    fail(
+        f.run(&[
+            "portable", "resolve", "shift", &pinned, "other-id", "store", "invalid", "--base",
+            "base", pin,
+        ]),
+        "identity",
+    );
+    f.absent("invalid");
     raw.rotate_right(62);
     let split = json!({"version":1,"identity":identity(),"spans":[span("a",raw.len()/2,"bf16"),span("b",raw.len()/2,"bf16")]});
     f.put("layout", split.to_string());
@@ -805,6 +824,18 @@ fn reject_selection_store_alias() {
     let f = Fixture::new();
     f.put("raw", data(128));
     f.put("layout", map(128, "f16"));
+    for (store, out) in [
+        ("missing", "missing"),
+        ("missing/sub", "missing"),
+        ("missing", "missing/out"),
+    ] {
+        assert!(
+            !f.run(&["portable", "select", "layout", "raw", store, out])
+                .status
+                .success()
+        );
+        f.absent("missing");
+    }
     fs::create_dir(f.0.join("store")).unwrap();
     fail(
         f.run(&[
@@ -854,4 +885,43 @@ fn parallel_proof_crosses_odd_split() {
     let (p, r) = proof::create(&b, range.clone(), &key).unwrap();
     assert_eq!(r, proof::root(&b, &key).unwrap());
     proof::verify(&p, &r, range.clone(), &raw[range.start * 2..range.end * 2]).unwrap();
+}
+
+#[test]
+fn metadata_caps_and_optimise_no_clobber() {
+    let f = Fixture::new();
+    f.put("id", identity().to_string());
+    let oversized = fs::File::create(f.0.join("oversized")).unwrap();
+    oversized.set_len((16 << 20) + 1).unwrap();
+    fail(
+        f.run(&[
+            "portable",
+            "resolve",
+            "oversized",
+            &"0".repeat(64),
+            "id",
+            "store",
+            "bad",
+        ]),
+        "exceeds size",
+    );
+    f.absent("bad");
+    f.put("raw", data(64));
+    fail(
+        f.run(&[
+            "portable",
+            "optimise",
+            "bf16",
+            "raw",
+            "bad",
+            "--unknown-limit",
+            "5",
+        ]),
+        "--unknown-limit",
+    );
+    fail(
+        f.run(&["portable", "optimise", "bf16", "missing", "raw"]),
+        "exists",
+    );
+    assert_eq!(f.get("raw"), data(64));
 }

@@ -172,12 +172,18 @@ pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, 
         Codec::Dense,
         Codec::Fine,
     ] {
+        if matches!(codec, Codec::Plain)
+            && c.random_access_granularity.is_some()
+            && c.max_decode_overhead_percent.is_none()
+        {
+            continue;
+        }
         if matches!(codec, Codec::Fine) && raw.len() <= 16384 {
             continue;
         }
         let (mut r, bytes, root) = measure(codec, raw, ty)?;
         check_peak(c)?;
-        artifacts.push((bytes, root));
+
         for (bad, name) in [
             (
                 c.max_encoded_bytes.is_some_and(|n| r.encoded_bytes > n),
@@ -210,6 +216,7 @@ pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, 
                 r.rejected.push(name)
             }
         }
+        artifacts.push(r.rejected.is_empty().then_some((bytes, root)));
         rows.push(r);
     }
     let fastest = rows
@@ -246,7 +253,7 @@ pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, 
         .min_by_key(|(_, r)| score(r))
         .ok_or("no candidate")?;
     let chosen = r.codec;
-    let (data, directory_root) = artifacts.swap_remove(i);
+    let (data, directory_root) = artifacts.swap_remove(i).ok_or("chosen artifact rejected")?;
     let sha256 = digest(&data);
     Ok((
         data,
@@ -263,6 +270,10 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
     let [kind, input, out, flags @ ..] = args else {
         return Err(HELP.into());
     };
+    match Path::new(out).symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        _ => return Err("output already exists or inaccessible".into()),
+    }
     let mut c = Constraints::default();
     let mut seen = std::collections::HashSet::new();
     for pair in flags.chunks(2) {
@@ -298,7 +309,7 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
                         .map_err(|_| HELP)?,
                 )
             }
-            _ => return Err(HELP.into()),
+            _ => return Err(format!("unknown constraint {k}")),
         }
     }
     check_peak(&c)?;

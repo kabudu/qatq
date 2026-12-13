@@ -174,6 +174,33 @@ fn conventional(map: &Layout, raw: &[u8], base: Option<&Base>) -> Result<Convent
     })
 }
 
+// Resolve existing ancestors before creating any directories. Reject ".."
+// below a missing component because its meaning could change on creation.
+fn destination(path: &Path) -> Result<std::path::PathBuf, String> {
+    let mut missing = Vec::new();
+    let mut next = path;
+    loop {
+        let current = if next.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            next
+        };
+        match current.canonicalize() {
+            Ok(mut absolute) => {
+                for part in missing.into_iter().rev() {
+                    absolute.push(part)
+                }
+                return Ok(absolute);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(next.file_name().ok_or("invalid destination path")?);
+                next = next.parent().ok_or("missing destination parent")?;
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
 fn select(
     json: &[u8],
     raw: &[u8],
@@ -190,17 +217,20 @@ fn select(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
         _ => return Err("output already exists or inaccessible".into()),
     }
-    cp::ensure_store(store)?;
     let parent = output
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    if parent
+    let store_path = destination(store)?;
+    let output_path = parent
         .canonicalize()
         .map_err(|e| e.to_string())?
-        .starts_with(store.canonicalize().map_err(|e| e.to_string())?)
-    {
+        .join(output.file_name().ok_or("invalid output")?);
+    if output_path.starts_with(&store_path) || store_path.starts_with(&output_path) {
         return Err("selection output must be outside the object store".into());
+    }
+    if source.is_some() && !store.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("expected a real base object directory".into());
     }
     let base = source
         .map(|(path, pin)| Base::load(store, &map.identity, map.spans[0].dtype, path, pin))
@@ -210,13 +240,22 @@ fn select(
     // A prefix-preserving append already deduplicates the complete base.
     // Avoid chunking either stream again on this common fast path.
     let candidate = if let Some(b) = &base
-        && (!fits || !(map.spans.starts_with(&b.layout.spans) && raw.starts_with(&b.raw)))
+        && (!fits
+            || !(raw.len() > b.raw.len()
+                && map.spans.starts_with(&b.layout.spans)
+                && raw.starts_with(&b.raw)))
     {
         let canonical = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
         if fits && (canonical.len() > MAX_FORMAT || ordinary.bytes <= canonical.len() + 56) {
             None
         } else {
-            let mut data = pack(&canonical, raw, Some(&b.view()?))?;
+            let mut data = if raw == b.raw {
+                let mut file = Builder::new(&canonical).finish();
+                file.extend(b.pin.as_bytes());
+                file
+            } else {
+                pack(&canonical, raw, Some(&b.view()?))?
+            };
             data[..8].copy_from_slice(SELECTED);
             Some(data)
         }
@@ -232,6 +271,7 @@ fn select(
         if !fits {
             return Err("manifest exceeds size limit".into());
         }
+        cp::ensure_store(store)?;
         for (name, data) in ordinary.objects {
             let path = store.join(name);
 
@@ -284,6 +324,9 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
                 .take((limit - 7) as u64)
                 .read_to_end(&mut file)
                 .map_err(|e| e.to_string())?;
+            if file.len() > limit {
+                return Err("selected artifact exceeds size limit".into());
+            }
             if &magic != SELECTED {
                 let m = cp::parse_manifest(&file, pin, &identity)?;
                 let dtype = m.blocks[0].span.dtype;

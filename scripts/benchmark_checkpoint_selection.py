@@ -19,16 +19,24 @@ def digest(data):
 def measure(old, new, directory, dtype, trials, tiny):
     manifest = json.loads((directory / "manifest.json").read_text())
     k, v = [], []
+    row = None
     for tensor in manifest["tensors"]:
         if tensor["stream"] != 0 or tensor["kind"] not in ("k", "v"):
             continue
         if not tiny and tensor["name"] not in ("cache_k_l0", "cache_v_l0"):
             continue
         path = directory / tensor["file"]
-        if path.parent != directory or tensor["dtype"] != dtype+"le":
+        if (path.parent != directory or not path.resolve().is_relative_to(directory.resolve())
+                or tensor["dtype"] != dtype+"le"):
             raise ValueError("unexpected capture descriptor")
+        if row is not None and row != tensor["row_bytes"]:
+            raise ValueError("inconsistent row widths")
         row = tensor["row_bytes"]
+        if not isinstance(row, int) or row <= 0 or row % 2:
+            raise ValueError("invalid row width")
         (k if tensor["kind"] == "k" else v).append(path.read_bytes())
+    if not k or not v:
+        raise ValueError("missing tensor streams")
     k, v = b"".join(k), b"".join(v)
     # TinyLlama has only 72 rows per layer. Use a flat stream of captured
     # words in manifest order, preserving actual bytes and row width.
