@@ -16,7 +16,7 @@ PermeantOS owns inventory exchange, migration, scheduling and cutover.
   inspection and exact verified restore.
 - [x] M4 Compact Merkle proofs for arbitrary value ranges, standalone
   verification and equality across compatible artifacts.
-- [ ] M5 Select a lossless representation from size, encoding, decoding,
+- [x] M5 Select a lossless representation from size, encoding, decoding,
   access, verification and working memory constraints. Explain infeasibility.
 - [ ] Neon review and disposition per milestone.
 - [ ] Compare v0.7.6 and candidate on the same real f16 and bf16 inputs.

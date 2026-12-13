@@ -309,3 +309,42 @@ fn proven_reuse() {
         "80",
     ]));
 }
+#[test]
+fn profile_constraints() {
+    let f = Fixture::new();
+    let raw = data(70000);
+    f.put("raw", &raw);
+    let report: Value = serde_json::from_str(&pass(f.run(&[
+        "portable",
+        "optimise",
+        "bf16",
+        "raw",
+        "selected",
+        "--optimise",
+        "size",
+        "--max-decode-overhead",
+        "5%",
+        "--random-access-granularity",
+        "4096",
+    ])))
+    .unwrap();
+    assert_eq!(report["chosen"], "fine");
+    assert_eq!(report["sha256"], hash(&f.get("selected")));
+    pass(f.run(&["native", "decode", "selected", "out"]));
+    assert_eq!(f.get("out"), raw);
+    f.put("raw", &raw[..128]);
+    for (key, value) in [
+        ("--max-encoded-bytes", "1"),
+        ("--random-access-granularity", "1"),
+        ("--max-work-bytes", "1"),
+        ("--max-verify-us", "0"),
+        ("--min-encode-mib-s", "4294967295"),
+        ("--min-decode-mib-s", "4294967295"),
+    ] {
+        fail(
+            f.run(&["portable", "optimise", "f16", "raw", "bad", key, value]),
+            &key[2..].replace('-', "_"),
+        );
+        f.absent("bad");
+    }
+}

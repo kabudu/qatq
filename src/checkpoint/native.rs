@@ -13,6 +13,7 @@ mod subblock;
 pub use subblock::{
     SubblockReader, encode_dense_indexed_subblocks, encode_indexed_subblocks, encode_subblocks,
 };
+pub(super) use subblock::{dimensions, fine};
 
 const MAGIC: &[u8; 8] = b"QATQNT16";
 const HEADER: usize = 8 + 1 + 1 + 4 + 32;
