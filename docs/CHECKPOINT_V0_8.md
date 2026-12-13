@@ -14,7 +14,7 @@ PermeantOS owns inventory exchange, migration, scheduling and cutover.
   repartition and compact retained archive snapshots. Count actual decode work.
 - [x] M3 Progressive sign/exponent and mantissa streams, explicit incomplete
   inspection and exact verified restore.
-- [ ] M4 Compact Merkle proofs for arbitrary value ranges, standalone
+- [x] M4 Compact Merkle proofs for arbitrary value ranges, standalone
   verification and equality across compatible artifacts.
 - [ ] M5 Select a lossless representation from size, encoding, decoding,
   access, verification and working memory constraints. Explain infeasibility.

@@ -1,6 +1,7 @@
 //! Opt-in, local, content-defined checkpoints of canonical little-endian tensors.
 //! Supply SHA-256 pins from trusted metadata. The digest covers the entire file.
 pub mod progressive;
+pub mod proof;
 fn kind16(s: &str) -> Result<TensorDType, String> {
     match s {
         "f16" => Ok(TensorDType::F16),
@@ -289,6 +290,9 @@ qatq checkpoint portable edit <layout> <parts.json> <out> <source> <sha256> [...
 qatq checkpoint portable progressive encode <f16|bf16> <raw> <out>
 qatq checkpoint portable progressive inspect <file> <header-pin> <1|2|3>
 qatq checkpoint portable progressive restore <file> <header-pin> <out>
+qatq checkpoint portable proof root <bundle> <pin>
+qatq checkpoint portable proof create <bundle> <pin> <first> <end> <out>
+qatq checkpoint portable proof verify <proof> <root> <first> <end> <candidate> [--also <proof> <root> <first> <end>]
 qatq checkpoint portable layout <bundle> <sha256> <out> [--base <bundle> <sha256>]";
 
 pub(super) fn run(args: &[&str]) -> Result<(), String> {
@@ -301,6 +305,9 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
     }
     if let ["progressive", rest @ ..] = args {
         return progressive::run(rest);
+    }
+    if let ["proof", rest @ ..] = args {
+        return proof::run(rest);
     }
     let data;
     let (args, base) = if let [cmd @ .., "--base", path, sha] = args {

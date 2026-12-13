@@ -259,3 +259,53 @@ fn progressive_all_words() {
         fs::remove_file(f.0.join("out")).unwrap();
     }
 }
+#[test]
+fn proof_edges() {
+    use qatq::checkpoint::portable::{Bundle, pack, proof};
+    let raw = data(34);
+    let file = pack(&map(raw.len(), "bf16"), &raw, None).unwrap();
+    let b = Bundle::open(&file, &hash(&file), None).unwrap();
+    let root = proof::root(&b).unwrap();
+    for i in 0..17 {
+        for j in i + 1..=17 {
+            let (mut p, r) = proof::create(&b, i..j).unwrap();
+            assert_eq!(root, r);
+            let values = &raw[i * 2..j * 2];
+            proof::verify(&p, &r, i..j, values).unwrap();
+            assert!(proof::verify(&p, &r, i + 1..j + 1, values).is_err());
+            let mut wrong = values.to_vec();
+            wrong[0] ^= 1;
+            assert!(proof::verify(&p, &r, i..j, &wrong).is_err());
+            assert!(proof::verify(&p[..p.len() - 1], &r, i..j, values).is_err());
+            p[13] ^= 1;
+            assert!(proof::verify(&p, &r, i..j, values).is_err());
+        }
+    }
+}
+#[test]
+fn proven_reuse() {
+    let f = Fixture::new();
+    let raw = data(500);
+    let a = f.pack("a", &raw, "f16");
+    let b = f.pack("b", &raw[20..], "f16");
+    let root = pass(f.run(&["portable", "proof", "root", "a", &a]));
+    let r = pass(f.run(&["portable", "proof", "create", "a", &a, "17", "90", "p"]));
+    assert_eq!(root, r);
+    let other = pass(f.run(&["portable", "proof", "create", "b", &b, "7", "80", "q"]));
+    f.put("candidate", &raw[34..180]);
+    pass(f.run(&[
+        "portable",
+        "proof",
+        "verify",
+        "p",
+        r.trim(),
+        "17",
+        "90",
+        "candidate",
+        "--also",
+        "q",
+        other.trim(),
+        "7",
+        "80",
+    ]));
+}
