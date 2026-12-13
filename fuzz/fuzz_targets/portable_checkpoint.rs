@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use qatq::{
-    checkpoint::portable::{pack, progressive, proof, Bundle},
+    checkpoint::portable::{edit, optimise, pack, progressive, proof, Bundle},
     TensorDType,
 };
 use sha2::{Digest, Sha256};
@@ -18,7 +18,17 @@ fuzz_target!(|bytes: &[u8]| {
     let Some((&flags, input)) = bytes.split_first() else {
         return;
     };
-    let raw = &input[..input.len().min(8192) & !1];
+    // Reach parsers with arbitrary bytes and valid outer pins.
+    if let Ok(b) = Bundle::open(input, &hash(input), None) {
+        let _ = b.restore();
+    }
+    if let Some(header) = input.get(..progressive::HEADER) {
+        if let Ok(r) = progressive::Reader::open(input, &hash(header)) {
+            let _ = r.restore();
+        }
+    }
+    let _ = proof::verify(input, &"0".repeat(64), 0..1, &[0, 0]);
+    let raw = &input[..input.len().min(1 << 20) & !1];
     if raw.is_empty() {
         return;
     }
@@ -56,10 +66,51 @@ fuzz_target!(|bytes: &[u8]| {
     let mut packed = pack(layout.as_bytes(), raw, None).unwrap();
     let b = Bundle::open(&packed, &hash(&packed), None).unwrap();
     assert_eq!(b.restore().unwrap(), raw);
+    let pivot = pos % (raw.len() / 2);
+    if pivot != 0 {
+        let parts = [
+            edit::Part {
+                source: 0,
+                first: pivot,
+                end: raw.len() / 2,
+            },
+            edit::Part {
+                source: 0,
+                first: 0,
+                end: pivot,
+            },
+        ];
+        let (result, _) =
+            edit::compose(layout.as_bytes(), std::slice::from_ref(&b), &parts).unwrap();
+        let mut rotated = raw.to_vec();
+        rotated.rotate_left(pivot * 2);
+        assert_eq!(
+            Bundle::open(&result, &hash(&result), None)
+                .unwrap()
+                .restore()
+                .unwrap(),
+            rotated
+        );
+        let warm = pack(layout.as_bytes(), &rotated, Some(&b)).unwrap();
+        assert_eq!(
+            Bundle::open(&warm, &hash(&warm), Some(&b))
+                .unwrap()
+                .restore()
+                .unwrap(),
+            rotated
+        );
+    }
+    if flags & 31 == 8 && raw.len() <= 4096 {
+        let (artifact, _) = optimise::choose(raw, ty, &Default::default()).unwrap();
+        assert_eq!(
+            qatq::checkpoint::native::decode_block(&artifact).unwrap().1,
+            raw
+        );
+    }
     if flags & 2 != 0 {
         let start = pos % (raw.len() / 2);
         let range = start..(start + 5).min(raw.len() / 2);
-        let (mut p, r) = proof::create(&b, range.clone()).unwrap();
+        let (mut p, r) = proof::create(&b, range.clone(), &[5; 32]).unwrap();
         let slice = &raw[2 * range.start..2 * range.end];
         proof::verify(&p, &r, range.clone(), slice).unwrap();
         corrupt(&mut p);

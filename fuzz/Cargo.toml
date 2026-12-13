@@ -51,3 +51,11 @@ test = false
 doc = false
 bench = false
 required-features = ["checkpoint"]
+
+[[bin]]
+name = "checkpoint_files"
+path = "fuzz_targets/checkpoint_files.rs"
+test = false
+doc = false
+bench = false
+required-features = ["checkpoint"]

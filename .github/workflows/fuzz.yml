@@ -21,6 +21,7 @@ jobs:
           - qatq_exact_typed_roundtrip
           - native_checkpoint
           - portable_checkpoint
+          - checkpoint_files
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394
@@ -31,4 +32,4 @@ jobs:
       - name: Build fuzz target
         run: cargo fuzz build --features checkpoint ${{ matrix.target }}
       - name: Run fuzz target
-        run: cargo fuzz run --features checkpoint ${{ matrix.target }} -- -max_total_time=1800 -timeout=30
+        run: cargo fuzz run --features checkpoint ${{ matrix.target }} -- -max_total_time=1800 -timeout=30 -max_len=1048577
