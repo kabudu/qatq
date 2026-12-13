@@ -1,0 +1,177 @@
+#![cfg(feature = "checkpoint")]
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "qatq-portable-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_qatq"))
+            .current_dir(&self.0)
+            .arg("checkpoint")
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn put(&self, path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) {
+        fs::write(self.0.join(path), bytes).unwrap();
+    }
+
+    fn get(&self, path: impl AsRef<Path>) -> Vec<u8> {
+        fs::read(self.0.join(path)).unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn identity() -> Value {
+    json!({"model_sha256": "9".repeat(64), "runtime": "pinned-test",
+           "position_semantics": "zero-based", "kv_layout": "fixture-mixed"})
+}
+
+fn span(name: &str, len: usize, dtype: &str) -> Value {
+    json!({"name": name, "len": len, "first_token": 0, "token_count": 1, "dtype": dtype})
+}
+
+fn pass(result: Output) -> String {
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout).unwrap()
+}
+
+fn fail(result: Output, expected: &str) {
+    assert!(!result.status.success());
+    let err = String::from_utf8_lossy(&result.stderr);
+    assert!(err.contains(expected), "{err}");
+}
+
+fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn map(n: usize, ty: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({"version":1,"identity":identity(),"spans":[span("k",n,ty)]}))
+        .unwrap()
+}
+fn data(n: usize) -> Vec<u8> {
+    let mut x = 987654321u32;
+    (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect()
+}
+impl Fixture {
+    fn pack(&self, name: &str, raw: &[u8], ty: &str) -> String {
+        self.put("layout", map(raw.len(), ty));
+        self.put("raw", raw);
+        pass(self.run(&["portable", "pack", "layout", "raw", name]))
+            .trim()
+            .into()
+    }
+    fn absent(&self, path: &str) {
+        assert!(!self.0.join(path).exists())
+    }
+}
+#[test]
+fn resynchronise() {
+    for ty in ["f16", "bf16"] {
+        let f = Fixture::new();
+        let mut raw = data(1 << 20);
+        let pin = f.pack("base", &raw, ty);
+        raw.rotate_left(126);
+        f.put("raw", &raw);
+        let sha = pass(f.run(&[
+            "portable", "pack", "layout", "raw", "delta", "--base", "base", &pin,
+        ]));
+        assert!(f.get("delta").len() < raw.len() / 4);
+        fail(
+            f.run(&["portable", "restore", "delta", sha.trim(), "out"]),
+            "missing",
+        );
+        f.absent("out");
+        pass(f.run(&[
+            "portable",
+            "restore",
+            "delta",
+            sha.trim(),
+            "out",
+            "--base",
+            "base",
+            &pin,
+        ]));
+        assert_eq!(f.get("out"), raw);
+        f.put(
+            "layout",
+            String::from_utf8(map(raw.len(), ty))
+                .unwrap()
+                .replace("pinned-test", "different"),
+        );
+        fail(
+            f.run(&[
+                "portable", "pack", "layout", "raw", "bad", "--base", "base", &pin,
+            ]),
+            "incompatible",
+        );
+        f.absent("bad");
+    }
+}
+#[test]
+fn malformed() {
+    let f = Fixture::new();
+    let raw = vec![0; 131072];
+    let pin = f.pack("base", &raw, "bf16");
+    pass(f.run(&["portable", "restore", "base", &pin, "out"]));
+    assert_eq!(f.get("out"), raw);
+    let mut b = f.get("base");
+    for i in [0, 8, 12, 16, 16 + f.get("layout").len(), b.len() - 1] {
+        b[i] ^= 255;
+        f.put("broken", &b);
+        assert!(
+            !f.run(&["portable", "restore", "broken", &hash(&b), "bad"])
+                .status
+                .success()
+        );
+        f.absent("bad");
+        b[i] ^= 255;
+    }
+    fail(
+        f.run(&["portable", "restore", "base", &"0".repeat(64), "bad"]),
+        "SHA",
+    );
+    f.absent("bad");
+}

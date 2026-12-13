@@ -5,6 +5,7 @@ pub mod archive;
 mod layout;
 pub mod native;
 mod parallel;
+pub mod portable;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -74,7 +75,7 @@ struct Span {
     dtype: Dtype,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
     version: u32,
@@ -110,6 +111,7 @@ fn deserialize_base<'de, D: serde::Deserializer<'de>>(
 }
 
 const HELP: &str = "\
+qatq checkpoint portable --help
 qatq checkpoint archive --help
 qatq checkpoint layout <normalize|denormalize> <layout.json> <map.json> <input> <output>
 qatq checkpoint native encode <f16|bf16> <input> <output> [--sub-blocks|--indexed-sub-blocks|--dense-indexed-sub-blocks]
@@ -146,6 +148,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
             println!("{HELP}");
             Ok(())
         }
+        ["portable", rest @ ..] => portable::run(rest),
         ["archive", rest @ ..] => archive::run(rest),
         ["native", rest @ ..] => native::run(rest),
         ["plan-adaptive", rest @ ..] => adaptive::run(rest),
