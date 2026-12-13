@@ -175,3 +175,35 @@ fn malformed() {
     );
     f.absent("bad");
 }
+#[test]
+fn edit_ranges() {
+    let f = Fixture::new();
+    let mut raw = data(1 << 20);
+    let a = f.pack("a", &raw, "f16");
+    let b = f.pack("b", &[0, 1], "f16");
+    f.put("layout", map(raw.len(), "f16"));
+    f.put("parts",br#"[{"source":0,"first":0,"end":250000},{"source":1,"first":0,"end":1},{"source":0,"first":250001,"end":524288}]"#);
+    let report: Value = serde_json::from_str(&pass(
+        f.run(&["portable", "edit", "layout", "parts", "c", "a", &a, "b", &b]),
+    ))
+    .unwrap();
+    assert!(report["work"]["decoded_bytes"].as_u64().unwrap() <= 65536);
+    pass(f.run(&[
+        "portable",
+        "restore",
+        "c",
+        report["sha256"].as_str().unwrap(),
+        "out",
+    ]));
+    raw[500000..500002].copy_from_slice(&[0, 1]);
+    assert_eq!(f.get("out"), raw);
+    f.put(
+        "parts",
+        br#"[{"source":0,"first":0,"end":18446744073709551615}]"#,
+    );
+    fail(
+        f.run(&["portable", "edit", "layout", "parts", "invalid", "a", &a]),
+        "range",
+    );
+    f.absent("invalid");
+}

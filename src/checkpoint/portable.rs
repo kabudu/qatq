@@ -1,5 +1,6 @@
 //! Opt-in, local, content-defined checkpoints of canonical little-endian tensors.
 //! Supply SHA-256 pins from trusted metadata. The digest covers the entire file.
+pub mod edit;
 use super::{
     Dtype, Layout, MAX_BLOCKS, MAX_FORMAT, block_sha256, digest, is_digest, native, read_bounded,
     validate_layout, write_staged,
@@ -276,12 +277,16 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 const HELP: &str =
     "qatq checkpoint portable pack <layout.json> <raw> <out> [--base <bundle> <sha256>]
 qatq checkpoint portable restore <bundle> <sha256> <out> [--base <bundle> <sha256>]
+qatq checkpoint portable edit <layout> <parts.json> <out> <source> <sha256> [...]
 qatq checkpoint portable layout <bundle> <sha256> <out> [--base <bundle> <sha256>]";
 
 pub(super) fn run(args: &[&str]) -> Result<(), String> {
     if matches!(args, [] | ["--help"] | ["-h"]) {
         println!("{HELP}");
         return Ok(());
+    }
+    if let ["edit", rest @ ..] = args {
+        return edit::run(rest);
     }
     let data;
     let (args, base) = if let [cmd @ .., "--base", path, sha] = args {

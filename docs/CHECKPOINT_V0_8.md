@@ -10,7 +10,7 @@ PermeantOS owns inventory exchange, migration, scheduling and cutover.
 - [x] Isolate from the live Metal work and build the tagged release.
 - [x] M1 Reuse exact content across block boundaries, inserts and sliding windows.
   Verify pinned bases, cold fallback, identity and token spans.
-- [ ] M2 Slice, split, concatenate, replace, extract heads and layers,
+- [x] M2 Slice, split, concatenate, replace, extract heads and layers,
   repartition and compact retained archive snapshots. Count actual decode work.
 - [ ] M3 Progressive sign/exponent and mantissa streams, explicit incomplete
   inspection and exact verified restore.
