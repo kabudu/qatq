@@ -20,6 +20,7 @@ jobs:
           - qatq_exact_roundtrip
           - qatq_exact_typed_roundtrip
           - native_checkpoint
+          - portable_checkpoint
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394

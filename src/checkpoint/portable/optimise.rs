@@ -77,11 +77,12 @@ fn exact(data: &[u8], ty: TensorDType, raw: &[u8]) -> Result<(), String> {
         Err("candidate failed round trip".into())
     }
 }
-fn measure(codec: Codec, raw: &[u8], ty: TensorDType) -> Result<Measurement, String> {
+type Profile = (Measurement, Vec<u8>, Option<String>);
+fn measure(codec: Codec, raw: &[u8], ty: TensorDType) -> Result<Profile, String> {
     let mut enc = [0; 5];
     let mut dec = [0; 5];
     let mut verify = [0; 5];
-    let (reference, _) = codec.encode(raw, ty)?;
+    let (reference, root) = codec.encode(raw, ty)?;
     exact(&reference, ty, raw)?;
     let pin = digest(&reference);
     for i in 0..5 {
@@ -105,16 +106,20 @@ fn measure(codec: Codec, raw: &[u8], ty: TensorDType) -> Result<Measurement, Str
     };
     // Serial decode buffer model. Include resident input, output, parsed
     // directory and two record-sized buffers. Excludes allocator and Zstd state.
-    Ok(Measurement {
-        codec,
-        encoded_bytes: reference.len(),
-        granularity,
-        work_bytes: reference.len() + raw.len() + directory + 2 * granularity,
-        encode_ns: median(enc),
-        decode_ns: median(dec),
-        verify_ns: median(verify),
-        rejected: vec![],
-    })
+    Ok((
+        Measurement {
+            codec,
+            encoded_bytes: reference.len(),
+            granularity,
+            work_bytes: reference.len() + raw.len() + directory + 2 * granularity,
+            encode_ns: median(enc),
+            decode_ns: median(dec),
+            verify_ns: median(verify),
+            rejected: vec![],
+        },
+        reference,
+        root,
+    ))
 }
 fn too_slow(rate: Option<u32>, n: usize, time: u64) -> bool {
     rate.is_some_and(|m| u128::from(m) * 1048576 * u128::from(time) > n as u128 * 1_000_000_000)
@@ -123,6 +128,7 @@ fn too_slow(rate: Option<u32>, n: usize, time: u64) -> bool {
 /// Returns diagnostics for every candidate if the request is infeasible.
 pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, Report), String> {
     let mut rows = Vec::new();
+    let mut artifacts = Vec::new();
     for codec in [
         Codec::Plain,
         Codec::Subblocks,
@@ -130,7 +136,11 @@ pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, 
         Codec::Dense,
         Codec::Fine,
     ] {
-        let mut r = measure(codec, raw, ty)?;
+        if matches!(codec, Codec::Fine) && raw.len() <= 16384 {
+            continue;
+        }
+        let (mut r, bytes, root) = measure(codec, raw, ty)?;
+        artifacts.push((bytes, root));
         for (bad, name) in [
             (
                 c.max_encoded_bytes.is_some_and(|n| r.encoded_bytes > n),
@@ -138,7 +148,7 @@ pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, 
             ),
             (
                 c.random_access_granularity
-                    .is_some_and(|n| r.granularity > n),
+                    .is_some_and(|n| matches!(codec, Codec::Plain) || r.granularity > n),
                 "random_access_granularity",
             ),
             (
@@ -165,12 +175,11 @@ pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, 
         }
         rows.push(r);
     }
-    let eligible = || rows.iter().filter(|r| r.rejected.is_empty());
-    let Some(fastest) = eligible().map(|r| r.decode_ns).min() else {
-        return Err(format!("no feasible codec {}", serde_json::json!(rows)));
-    };
-    let smallest = eligible().map(|r| r.encoded_bytes).min().unwrap_or(1);
-    let quickest = eligible().map(|r| r.encode_ns).min().unwrap_or(1);
+    let fastest = rows
+        .iter()
+        .map(|r| r.decode_ns)
+        .min()
+        .ok_or("no profiles")?;
     if let Some(p) = c.max_decode_overhead_percent {
         for r in &mut rows {
             if u128::from(r.decode_ns) * 100 > u128::from(fastest) * (100 + u128::from(p)) {
@@ -178,6 +187,12 @@ pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, 
             }
         }
     }
+    let eligible = || rows.iter().filter(|r| r.rejected.is_empty());
+    let Some(fastest) = eligible().map(|r| r.decode_ns).min() else {
+        return Err(format!("no feasible codec {}", serde_json::json!(rows)));
+    };
+    let smallest = eligible().map(|r| r.encoded_bytes).min().unwrap_or(1);
+    let quickest = eligible().map(|r| r.encode_ns).min().unwrap_or(1);
     let score = |r: &Measurement| match c.goal {
         Goal::Size => r.encoded_bytes as u128,
         Goal::Speed => u128::from(r.decode_ns),
@@ -187,14 +202,14 @@ pub fn choose(raw: &[u8], ty: TensorDType, c: &Constraints) -> Result<(Vec<u8>, 
                 + 10000 * u128::from(r.decode_ns) / u128::from(fastest)
         }
     };
-    let chosen = rows
+    let (i, r) = rows
         .iter()
-        .filter(|r| r.rejected.is_empty())
-        .min_by_key(|r| score(r))
-        .ok_or("no candidate")?
-        .codec;
-    let (data, directory_root) = chosen.encode(raw, ty)?;
-    exact(&data, ty, raw)?;
+        .enumerate()
+        .filter(|(_, r)| r.rejected.is_empty())
+        .min_by_key(|(_, r)| score(r))
+        .ok_or("no candidate")?;
+    let chosen = r.codec;
+    let (data, directory_root) = artifacts.swap_remove(i);
     let sha256 = digest(&data);
     Ok((
         data,
@@ -237,8 +252,12 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
             "--min-decode-mib-s" => c.min_decode_mib_s = Some(v.parse().map_err(|_| HELP)?),
             "--max-verify-us" => c.max_verify_us = Some(v.parse().map_err(|_| HELP)?),
             "--max-decode-overhead" => {
-                c.max_decode_overhead_percent =
-                    Some(v.strip_suffix('%').ok_or(HELP)?.parse().map_err(|_| HELP)?)
+                c.max_decode_overhead_percent = Some(
+                    v.strip_suffix('%')
+                        .ok_or("expected percentage such as 5%")?
+                        .parse()
+                        .map_err(|_| HELP)?,
+                )
             }
             _ => return Err(HELP.into()),
         }

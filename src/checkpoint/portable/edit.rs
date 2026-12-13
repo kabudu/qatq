@@ -46,6 +46,8 @@ pub fn compose(
     let mut remaining = len;
     let mut output = Builder::new(json);
     let mut work = Work::default();
+    let mut last = None;
+    let mut raw = Vec::new();
     for part in parts {
         let source = inputs.get(part.source).ok_or("invalid source")?;
         if part.first >= part.end || part.end > source.len / 2 {
@@ -65,18 +67,22 @@ pub fn compose(
                 output.push(c.key, c.len, c.body)?;
                 work.copied_raw_bytes += c.len;
             } else {
-                work.decoded_bytes += c.len;
-                if work.decoded_bytes > MAX_RAW * 2 {
-                    return Err("edit decode budget exceeded".into());
+                if last != Some(c.key) {
+                    work.decoded_bytes += c.len;
+                    if work.decoded_bytes > MAX_RAW * 2 {
+                        return Err("edit decode budget exceeded".into());
+                    }
+                    raw = c.decode(ty)?;
+                    last = Some(c.key);
                 }
-                let raw = c.decode(ty)?;
                 let bytes = &raw[first - start..stop - start];
-                work.reencoded_bytes += bytes.len();
-                output.push(
-                    key(ty, bytes),
-                    bytes.len(),
-                    &native::encode_block(bytes, ty)?,
-                )?;
+                let id = key(ty, bytes);
+                if output.seen.contains(&id) {
+                    output.push(id, bytes.len(), &[])?
+                } else {
+                    work.reencoded_bytes += bytes.len();
+                    output.push(id, bytes.len(), &native::encode_block(bytes, ty)?)?;
+                }
             }
             first = stop;
             i += 1;
@@ -97,9 +103,10 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
     }
     let parts: Vec<Part> = super::super::read_json(Path::new(recipe), MAX_FORMAT)?;
     let mut files = Vec::new();
-    let mut budget = MAX_RAW * 2;
+    let mut budget = MAX_FILE * 2;
     for pair in sources.chunks_exact(2) {
-        let bytes = read_bounded(Path::new(pair[0]), budget.min(MAX_FILE))?;
+        let bytes = read_bounded(Path::new(pair[0]), budget.min(MAX_FILE))
+            .map_err(|e| format!("edit input ({} bytes remaining): {e}", budget.min(MAX_FILE)))?;
         budget -= bytes.len();
         files.push(bytes);
     }

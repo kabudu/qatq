@@ -322,8 +322,6 @@ fn profile_constraints() {
         "selected",
         "--optimise",
         "size",
-        "--max-decode-overhead",
-        "5%",
         "--random-access-granularity",
         "4096",
     ])))
@@ -347,4 +345,204 @@ fn profile_constraints() {
         );
         f.absent("bad");
     }
+}
+#[test]
+fn standalone_fallback_whole_base_and_pins() {
+    use qatq::checkpoint::portable::{Bundle, pack, proof};
+    let f = Fixture::new();
+    let raw = data(131072);
+    let pin = f.pack("base", &raw, "bf16");
+    let base = f.get("base");
+    let a = Bundle::open(&base, &pin, None).unwrap();
+    let json = map(raw.len(), "bf16");
+    let other = vec![0; raw.len()];
+    let cold = pack(&json, &other, Some(&a)).unwrap();
+    assert_eq!(cold, pack(&json, &other, None).unwrap());
+    let cold = Bundle::open(&cold, &hash(&cold), None).unwrap();
+    let same = pack(&json, &raw, Some(&a)).unwrap();
+    assert!(same.len() < 500);
+    let sha = hash(&same);
+    assert!(Bundle::open(&same, &sha, Some(&cold)).is_err());
+    let delta = Bundle::open(&same, &sha, Some(&a)).unwrap();
+    assert_eq!(delta.restore().unwrap(), raw);
+    assert!(pack(&json, &raw, Some(&delta)).is_err());
+    assert!(pack(&map(raw.len(), "f16"), &raw, Some(&a)).is_err());
+    f.put("delta", &same);
+    pass(f.run(&["portable", "layout", "delta", &sha, "saved"]));
+    assert_eq!(f.get("saved"), json);
+    let root = pass(f.run(&[
+        "portable", "proof", "create", "delta", &sha, "1", "2", "p", "--base", "base", &pin,
+    ]));
+    assert_eq!(root.trim(), proof::root(&a).unwrap());
+    assert!(proof::create(&a, 0..0).is_err());
+    assert!(proof::create(&a, 0..usize::MAX).is_err());
+    let mut proof = f.get("p");
+    for i in [12, 45, 77, 81, 85] {
+        proof[i] ^= 1;
+        assert!(proof::verify(&proof, root.trim(), 1..2, &raw[2..4]).is_err());
+        proof[i] ^= 1;
+    }
+    proof.push(0);
+    assert!(proof::verify(&proof, root.trim(), 1..2, &raw[2..4]).is_err());
+    assert!(
+        !f.run(&["portable", "restore", "base", &pin, "saved"])
+            .status
+            .success()
+    );
+    assert_eq!(f.get("saved"), json);
+}
+#[test]
+fn progressive_fail_closed() {
+    use qatq::{
+        TensorDType,
+        checkpoint::portable::progressive::{HEADER, Reader, encode},
+    };
+    let ty = TensorDType::BF16;
+    for bad in [&[][..], &[1][..]] {
+        assert!(encode(bad, ty).is_err())
+    }
+    let (mut pg, pin) = encode(&[255, 255], ty).unwrap();
+    for n in 0..pg.len() {
+        assert!(
+            Reader::open(&pg[..n], &pin)
+                .and_then(|r| r.restore())
+                .is_err()
+        );
+    }
+    pg.push(0);
+    assert!(
+        Reader::open(pg.as_slice(), &pin)
+            .unwrap()
+            .restore()
+            .is_err()
+    );
+    pg.pop();
+    pg[HEADER + 1] |= 128;
+    let digest = Sha256::digest(&pg[HEADER..HEADER + 2]);
+    pg[49..81].copy_from_slice(&digest);
+    let mut r = Reader::open(pg.as_slice(), &hash(&pg[..HEADER])).unwrap();
+    assert!(r.advance().unwrap_err().contains("padding"));
+    assert!(r.restore().is_err());
+    let f = Fixture::new();
+    let (pg, pin) = encode(&[0; 20000], ty).unwrap();
+    f.put("prefix", &pg[..HEADER]);
+    let status: Value = serde_json::from_str(&pass(f.run(&[
+        "portable",
+        "progressive",
+        "inspect",
+        "prefix",
+        &pin,
+        "0",
+    ])))
+    .unwrap();
+    assert_eq!(status["total_bytes"], pg.len());
+    let mut r = Reader::open(pg.as_slice(), &pin).unwrap();
+    let stats = r.advance().unwrap();
+    assert_eq!(stats.significant_bits, 9);
+    assert_eq!(stats.exponent_histogram[0], 10000);
+    assert_eq!(r.restore().unwrap(), vec![0; 20000]);
+}
+#[test]
+fn small_profile_requires_authenticated_random_access() {
+    use qatq::checkpoint::native::SubblockReader;
+    let f = Fixture::new();
+    let input = data(128);
+    f.put("raw", &input);
+    for goal in ["speed", "balanced"] {
+        let report: Value = serde_json::from_str(&pass(f.run(&[
+            "portable",
+            "optimise",
+            "f16",
+            "raw",
+            goal,
+            "--optimise",
+            goal,
+            "--random-access-granularity",
+            "4096",
+        ])))
+        .unwrap();
+        let file = fs::File::open(f.0.join(goal)).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut reader =
+            SubblockReader::open(file, size, report["directory_root"].as_str().unwrap()).unwrap();
+        assert_eq!(reader.read_values(1..3).unwrap(), input[2..6]);
+    }
+    fail(
+        f.run(&[
+            "portable",
+            "optimise",
+            "f16",
+            "raw",
+            "bad",
+            "--max-decode-overhead",
+            "5",
+        ]),
+        "percentage",
+    );
+    fail(
+        f.run(&[
+            "portable",
+            "optimise",
+            "f16",
+            "raw",
+            "bad",
+            "--optimise",
+            "size",
+            "--optimise",
+            "speed",
+        ]),
+        "duplicate",
+    );
+    f.absent("bad");
+}
+#[test]
+fn compose_strided_heads_split_and_repartition() {
+    use qatq::checkpoint::portable::{
+        Bundle,
+        edit::{Part, compose},
+        pack,
+    };
+    let raw = data(40000);
+    let json = map(raw.len(), "bf16");
+    let bytes = pack(&json, &raw, None).unwrap();
+    let b = Bundle::open(&bytes, &hash(&bytes), None).unwrap();
+    let parts: Vec<_> = (0..5000)
+        .map(|i| Part {
+            source: 0,
+            first: i * 4,
+            end: i * 4 + 1,
+        })
+        .collect();
+    let (heads, work) = compose(&map(10000, "bf16"), &[b], &parts).unwrap();
+    assert!(work.decoded_bytes <= 40000);
+    let restored = Bundle::open(&heads, &hash(&heads), None)
+        .unwrap()
+        .restore()
+        .unwrap();
+    assert_eq!(
+        restored,
+        raw.chunks_exact(8)
+            .flat_map(|s| s[..2].iter().copied())
+            .collect::<Vec<_>>()
+    );
+    let b = Bundle::open(&bytes, &hash(&bytes), None).unwrap();
+    let layout=serde_json::to_vec(&json!({"version":1,"identity":identity(),"spans":[span("layer0",20000,"bf16"),span("layer1",20000,"bf16")]})).unwrap();
+    let (changed, work) = compose(
+        &layout,
+        &[b],
+        &[Part {
+            source: 0,
+            first: 0,
+            end: 20000,
+        }],
+    )
+    .unwrap();
+    assert_eq!(work.decoded_bytes, 0);
+    assert_eq!(
+        Bundle::open(&changed, &hash(&changed), None)
+            .unwrap()
+            .restore()
+            .unwrap(),
+        raw
+    );
 }

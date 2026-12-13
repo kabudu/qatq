@@ -973,7 +973,11 @@ fn write_staged(
     write: impl FnOnce(&mut File) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut temp = path.as_os_str().to_owned();
-    temp.push(format!(".tmp.{}", std::process::id()));
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static SERIAL: AtomicUsize = AtomicUsize::new(0);
+    let nonce = RandomState::new().hash_one(SERIAL.fetch_add(1, Ordering::Relaxed));
+    temp.push(format!(".tmp.{}.{nonce:016x}", std::process::id()));
     let temp = PathBuf::from(temp);
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);

@@ -83,24 +83,33 @@ pub struct Bundle<'a> {
     chunks: Vec<Chunk<'a>>,
     known: HashMap<Key, Chunk<'a>>,
     dependent: bool,
+    pin: String,
 }
 
 impl<'a> Bundle<'a> {
     /// Validate the file pin, shape and all reference bounds. Payload decoding
     /// and raw-content checks happen on restore. Chained bases are rejected.
-    pub fn open(mut bytes: &'a [u8], pin: &str, base: Option<&Bundle<'a>>) -> Result<Self, String> {
-        if bytes.len() > MAX_FILE || !is_digest(pin) || digest(bytes) != pin {
-            return Err("portable file SHA-256 or size mismatch".into());
-        }
-        bytes = bytes.strip_prefix(MAGIC).ok_or("invalid portable header")?;
-        let size = word(&mut bytes)?;
-        let count = word(&mut bytes)?;
-        if !(1..=MAX_BLOCKS).contains(&count) {
-            return Err("invalid chunk count".into());
-        }
-        let layout_bytes = bytes.split_off(..size).ok_or("short layout")?;
+    pub fn open(bytes: &'a [u8], pin: &str, base: Option<&Bundle<'a>>) -> Result<Self, String> {
+        let (layout_bytes, count, mut bytes) = header(bytes, pin)?;
         let (map, dtype, len) = layout(layout_bytes)?;
         compatible(&map, dtype, base)?;
+        // A zero-record file repeats the entire base under a new layout.
+        if count == 0 {
+            let b = base.ok_or("missing portable base chunk")?;
+            if b.len != len || bytes != b.pin.as_bytes() {
+                return Err("whole-base commitment mismatch".into());
+            }
+            return Ok(Self {
+                map,
+                layout_bytes,
+                dtype,
+                len,
+                chunks: b.chunks.clone(),
+                known: b.known.clone(),
+                dependent: true,
+                pin: pin.into(),
+            });
+        }
         let mut known = HashMap::<Key, Chunk>::new();
         let mut chunks = Vec::with_capacity(count);
         let mut remaining = len;
@@ -112,7 +121,7 @@ impl<'a> Bundle<'a> {
                 .split_off(..32)
                 .and_then(|x| x.try_into().ok())
                 .ok_or("short chunk id")?;
-            if n == 0 || n > MAX_CHUNK || n % 2 != 0 || n > remaining || size > n + 46 {
+            if n == 0 || n > MAX_CHUNK || n % 2 != 0 || n > remaining {
                 return Err("invalid portable chunk size".into());
             }
             let chunk = if size == 0 {
@@ -127,10 +136,7 @@ impl<'a> Bundle<'a> {
             } else {
                 let body = bytes.split_off(..size).ok_or("truncated chunk")?;
                 if known.contains_key(&id)
-                    || body.get(8) != Some(&map.spans[0].dtype.id())
-                    || !body.starts_with(b"QATQNT16")
-                    || body.get(10..14) != Some(&(n as u32).to_le_bytes()[..])
-                    || body.get(14..46) != Some(id.as_slice())
+                    || !native::matches_record(body, map.spans[0].dtype, n, &id)
                 {
                     return Err("invalid native chunk descriptor".into());
                 }
@@ -158,6 +164,7 @@ impl<'a> Bundle<'a> {
             chunks,
             known,
             dependent,
+            pin: pin.into(),
         })
     }
 
@@ -169,8 +176,14 @@ impl<'a> Bundle<'a> {
     /// Return bytes only after every selected record has decoded and verified.
     pub fn restore(&self) -> Result<Vec<u8>, String> {
         let mut out = Vec::with_capacity(self.len);
+        let mut offsets = HashMap::new();
         for chunk in &self.chunks {
-            out.extend(chunk.decode(self.dtype)?)
+            if let Some(&start) = offsets.get(&chunk.key) {
+                out.extend_from_within(start..start + chunk.len);
+            } else {
+                offsets.insert(chunk.key, out.len());
+                out.extend(chunk.decode(self.dtype)?)
+            }
         }
         Ok(out)
     }
@@ -238,7 +251,7 @@ impl Builder {
 }
 
 /// Encode canonical bytes independently of the declared span boundaries.
-/// For incremental packs keep a fixed-block standalone copy if it is smaller.
+/// With zero base hits the result is identical to a standalone pack.
 pub fn pack(json: &[u8], raw: &[u8], base: Option<&Bundle<'_>>) -> Result<Vec<u8>, String> {
     let (map, ty, len) = layout(json)?;
     if len != raw.len() {
@@ -246,6 +259,20 @@ pub fn pack(json: &[u8], raw: &[u8], base: Option<&Bundle<'_>>) -> Result<Vec<u8
     }
     compatible(&map, ty, base)?;
     let mut builder = Builder::new(json);
+    if let Some(b) = base
+        && b.len == len
+    {
+        let mut offset = 0;
+        if b.chunks.iter().all(|chunk| {
+            let first = offset;
+            offset += chunk.len;
+            key(ty, &raw[first..offset]) == chunk.key
+        }) {
+            let mut bytes = builder.finish();
+            bytes.extend(b.pin.as_bytes());
+            return Ok(bytes);
+        }
+    }
     let mut rest = raw;
     while !rest.is_empty() {
         let (piece, tail) = rest.split_at(cut(rest));
@@ -257,22 +284,7 @@ pub fn pack(json: &[u8], raw: &[u8], base: Option<&Bundle<'_>>) -> Result<Vec<u8
             builder.push(id, piece.len(), &native::encode_block(piece, ty)?)?;
         }
     }
-    let packed = builder.finish();
-    if base.is_some() {
-        let mut cold = Builder::new(json);
-        for piece in raw.chunks(MAX_CHUNK) {
-            cold.push(
-                key(ty, piece),
-                piece.len(),
-                &native::encode_block(piece, ty)?,
-            )?;
-            if cold.bytes.len() >= packed.len() {
-                return Ok(packed);
-            }
-        }
-        return Ok(cold.finish());
-    }
-    Ok(packed)
+    Ok(builder.finish())
 }
 
 fn publish(out: &str, data: &[u8]) -> Result<(), String> {
@@ -289,16 +301,16 @@ const HELP: &str =
 qatq checkpoint portable restore <bundle> <sha256> <out> [--base <bundle> <sha256>]
 qatq checkpoint portable edit <layout> <parts.json> <out> <source> <sha256> [...]
 qatq checkpoint portable progressive encode <f16|bf16> <raw> <out>
-qatq checkpoint portable progressive inspect <file> <header-pin> <1|2|3>
+qatq checkpoint portable progressive inspect <file> <header-pin> <0|1|2|3>
 qatq checkpoint portable progressive restore <file> <header-pin> <out>
-qatq checkpoint portable proof root <bundle> <pin>
-qatq checkpoint portable proof create <bundle> <pin> <first> <end> <out>
+qatq checkpoint portable proof root <bundle> <pin> [--base <bundle> <sha256>]
+qatq checkpoint portable proof create <bundle> <pin> <first> <end> <out> [--base <bundle> <sha256>]
 qatq checkpoint portable proof verify <proof> <root> <first> <end> <candidate> [--also <proof> <root> <first> <end>]
 qatq checkpoint portable optimise <f16|bf16> <raw> <out> [--optimise balanced|size|speed] [--max-encoded-bytes N] [--random-access-granularity N] [--max-work-bytes N] [--min-encode-mib-s N] [--min-decode-mib-s N] [--max-verify-us N] [--max-decode-overhead N%]
 qatq checkpoint portable layout <bundle> <sha256> <out> [--base <bundle> <sha256>]";
 
 pub(super) fn run(args: &[&str]) -> Result<(), String> {
-    if matches!(args, [] | ["--help"] | ["-h"]) {
+    if matches!(args, [] | [.., "--help" | "-h"]) {
         println!("{HELP}");
         return Ok(());
     }
@@ -314,8 +326,23 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
     if let ["optimise", rest @ ..] = args {
         return optimise::run(rest);
     }
+    if let ["layout", path, pin, out] = args {
+        let file = read(path)?;
+        let (json, _, _) = header(&file, pin)?;
+        layout(json)?;
+        return publish(out, json);
+    }
+    if !matches!(
+        args,
+        ["pack" | "restore" | "layout", _, _, _]
+            | ["pack" | "restore" | "layout", _, _, _, "--base", _, _]
+    ) {
+        return Err(HELP.into());
+    }
     let data;
-    let (args, base) = if let [cmd @ .., "--base", path, sha] = args {
+    let (args, base) = if let [cmd @ .., "--base", path, sha] = args
+        && cmd.len() == 4
+    {
         data = read(path)?;
         (cmd, Some(Bundle::open(&data, sha, None)?))
     } else {
@@ -343,4 +370,21 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
         _ => return Err(HELP.into()),
     }
     Ok(())
+}
+
+fn header<'a>(mut bytes: &'a [u8], pin: &str) -> Result<(&'a [u8], usize, &'a [u8]), String> {
+    if bytes.len() > MAX_FILE || !is_digest(pin) || digest(bytes) != pin {
+        return Err("portable file SHA-256 or size mismatch".into());
+    }
+    bytes = bytes.strip_prefix(MAGIC).ok_or("invalid portable header")?;
+    let size = word(&mut bytes)?;
+    let count = word(&mut bytes)?;
+    if count > MAX_BLOCKS {
+        return Err("invalid chunk count".into());
+    }
+    let layout_bytes = bytes.split_off(..size).ok_or("short layout")?;
+    if count * 40 > bytes.len() {
+        return Err("truncated portable directory".into());
+    }
+    Ok((layout_bytes, count, bytes))
 }

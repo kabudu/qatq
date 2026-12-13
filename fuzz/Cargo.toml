@@ -9,6 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+sha2 = "0.11"
 qatq = { path = "..", default-features = false }
 
 [features]
@@ -38,6 +39,14 @@ bench = false
 [[bin]]
 name = "native_checkpoint"
 path = "fuzz_targets/native_checkpoint.rs"
+test = false
+doc = false
+bench = false
+required-features = ["checkpoint"]
+
+[[bin]]
+name = "portable_checkpoint"
+path = "fuzz_targets/portable_checkpoint.rs"
 test = false
 doc = false
 bench = false

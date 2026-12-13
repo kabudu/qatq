@@ -4,7 +4,7 @@ use crate::fast_paths::{zstd_compress, zstd_decompress_exact};
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
-const HEADER: usize = 8 + 1 + 4 + 32 + 3 * 36;
+pub const HEADER: usize = 8 + 1 + 4 + 32 + 3 * 36;
 fn widths(id: u8) -> Result<[usize; 3], String> {
     match id {
         1 => Ok([6, 4, 6]),
@@ -34,7 +34,7 @@ fn bits(raw: &[u8], width: usize, shift: usize) -> Vec<u8> {
 
 /// Returns the file and its header pin. Each stream is independently authenticated.
 pub fn encode(raw: &[u8], ty: TensorDType) -> Result<(Vec<u8>, String), String> {
-    if raw.is_empty() || raw.len() > MAX_RAW || raw.len() % 2 != 0 {
+    if raw.is_empty() || raw.len() > MAX_RAW || !raw.len().is_multiple_of(2) {
         return Err("invalid progressive length".into());
     }
     let id = match ty {
@@ -77,8 +77,29 @@ pub struct Inspection {
     pub bytes_read: usize,
 }
 
+#[derive(serde::Serialize, Debug)]
+pub struct StreamInfo {
+    pub dtype: &'static str,
+    pub plane_bytes: [usize; 3],
+    pub total_bytes: usize,
+    pub raw_bytes: usize,
+    pub complete: bool,
+}
+const _: () = assert!(MAX_RAW <= u32::MAX as usize && MAX_RAW / 2 <= usize::MAX / 9);
+
+fn at_end(input: &mut impl Read) -> Result<bool, String> {
+    loop {
+        match input.read(&mut [0]) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.to_string()),
+            Ok(n) => return Ok(n == 0),
+        }
+    }
+}
+
 /// Sequential reader. No partially reconstructed bytes are exposed.
 pub struct Reader<R> {
+    info: StreamInfo,
     input: R,
     header: [u8; HEADER],
     raw: Vec<u8>,
@@ -99,8 +120,10 @@ impl<R: Read> Reader<R> {
         if len == 0 || len > MAX_RAW || len % 2 != 0 {
             return Err("invalid progressive extent".into());
         }
+        let mut plane_bytes = [0; 3];
         for (i, width) in widths(header[8])?.into_iter().enumerate() {
             let n = word(&mut &header[45 + 36 * i..])?;
+            plane_bytes[i] = n;
             if n == 0 || n > (len / 2 * width).div_ceil(8) {
                 return Err("invalid plane extent".into());
             }
@@ -108,18 +131,29 @@ impl<R: Read> Reader<R> {
         Ok(Self {
             input,
             header,
-            raw: vec![0; len],
+            info: StreamInfo {
+                dtype: if header[8] == 1 { "f16" } else { "bf16" },
+                plane_bytes,
+                total_bytes: HEADER + plane_bytes.iter().sum::<usize>(),
+                raw_bytes: len,
+                complete: false,
+            },
+            raw: Vec::new(),
             level: 0,
             shift: 16,
             read: HEADER,
             failed: false,
         })
     }
+    pub fn info(&self) -> &StreamInfo {
+        &self.info
+    }
     fn next_plane(&mut self) -> Result<(), String> {
         if self.failed || self.level >= 3 {
             return Err("reader failed or exhausted".into());
         }
         self.failed = true;
+        self.raw.resize(self.info.raw_bytes, 0);
         let width = widths(self.header[8])?[self.level];
         let expected = (self.raw.len() / 2 * width).div_ceil(8);
         let mut descriptor = &self.header[45 + 36 * self.level..];
@@ -152,13 +186,13 @@ impl<R: Read> Reader<R> {
             return Err("nonzero padding".into());
         }
         if self.level == 2
-            && (self.input.read(&mut [0]).map_err(|e| e.to_string())? != 0
-                || Sha256::digest(&self.raw)[..] != self.header[13..45])
+            && (!at_end(&mut self.input)? || Sha256::digest(&self.raw)[..] != self.header[13..45])
         {
             return Err("invalid final extent or hash".into());
         }
         self.read += len;
         self.level += 1;
+        self.info.complete = self.level == 3;
         self.failed = false;
         Ok(())
     }
@@ -204,18 +238,23 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
             println!("{pin}");
         }
         [op @ ("restore" | "inspect"), path, pin, last] => {
+            if !is_digest(pin) {
+                return Err("expected progressive header SHA-256".into());
+            }
+            let n = if *op == "inspect" {
+                last.parse::<usize>().ok().filter(|&n| n <= 3).ok_or(HELP)?
+            } else {
+                3
+            };
             let mut reader = Reader::open(
                 super::super::open_regular(Path::new(path)).map_err(|e| e.to_string())?,
                 pin,
             )?;
             if *op == "restore" {
                 publish(last, &reader.restore()?)?
+            } else if n == 0 {
+                println!("{}", serde_json::json!(reader.info()))
             } else {
-                let n = last
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|v| (1..=3).contains(v))
-                    .ok_or(HELP)?;
                 for _ in 1..n {
                     reader.next_plane()?
                 }

@@ -953,6 +953,18 @@ fn archive_indexes_are_authenticated_and_unrelated_damage_does_not_block_a_read(
         "invalid object",
     );
     fail(
+        f.run(&[
+            "archive",
+            "compact",
+            "damaged",
+            digest,
+            "incomplete",
+            "first",
+        ]),
+        "invalid object",
+    );
+    assert!(!f.0.join("incomplete").exists());
+    fail(
         f.run(&["archive", "restore", "damaged", digest, "first", "partial"]),
         "invalid object",
     );
