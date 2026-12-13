@@ -1,8 +1,10 @@
 //! Opt-in, local, content-defined checkpoints of canonical little-endian tensors.
 //! Supply SHA-256 pins from trusted metadata. The digest covers the entire file.
+pub mod edit;
 pub mod optimise;
 pub mod progressive;
 pub mod proof;
+
 fn kind16(s: &str) -> Result<TensorDType, String> {
     match s {
         "f16" => Ok(TensorDType::F16),
@@ -10,7 +12,7 @@ fn kind16(s: &str) -> Result<TensorDType, String> {
         _ => Err("expected f16 or bf16".into()),
     }
 }
-pub mod edit;
+
 use super::{
     Dtype, Layout, MAX_BLOCKS, MAX_FORMAT, block_sha256, digest, is_digest, native, read_bounded,
     validate_layout, write_staged,
@@ -306,8 +308,9 @@ qatq checkpoint portable progressive restore <file> <header-pin> <out>
 qatq checkpoint portable proof root <bundle> <pin> [--base <bundle> <sha256>]
 qatq checkpoint portable proof create <bundle> <pin> <first> <end> <out> [--base <bundle> <sha256>]
 qatq checkpoint portable proof verify <proof> <root> <first> <end> <candidate> [--also <proof> <root> <first> <end>]
-qatq checkpoint portable optimise <f16|bf16> <raw> <out> [--optimise balanced|size|speed] [--max-encoded-bytes N] [--random-access-granularity N] [--max-work-bytes N] [--min-encode-mib-s N] [--min-decode-mib-s N] [--max-verify-us N] [--max-decode-overhead N%]
-qatq checkpoint portable layout <bundle> <sha256> <out> [--base <bundle> <sha256>]";
+qatq checkpoint portable optimise <f16|bf16> <raw> <native-out> [--optimise balanced|size|speed] [--max-encoded-bytes N] [--random-access-granularity N] [--max-work-bytes N] [--min-encode-mib-s N] [--min-decode-mib-s N] [--max-verify-us N] [--max-decode-overhead N%]
+qatq checkpoint portable layout <bundle> <sha256> <out> [--base <bundle> <sha256>]
+Without --base, layout checks only the pinned header and layout. Progressive inspect level 0 reports stream metadata. Levels 1-3 report statistics.";
 
 pub(super) fn run(args: &[&str]) -> Result<(), String> {
     if matches!(args, [] | [.., "--help" | "-h"]) {
@@ -334,8 +337,7 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
     }
     if !matches!(
         args,
-        ["pack" | "restore" | "layout", _, _, _]
-            | ["pack" | "restore" | "layout", _, _, _, "--base", _, _]
+        ["pack" | "restore", _, _, _] | ["pack" | "restore" | "layout", _, _, _, "--base", _, _]
     ) {
         return Err(HELP.into());
     }

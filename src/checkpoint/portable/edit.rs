@@ -17,6 +17,34 @@ pub struct Work {
     pub reencoded_bytes: usize,
 }
 
+// Group adjacent clipped slices. Buffer at most two maximum chunks and
+// wait for a full cut window unless an opaque record or EOF intervenes.
+fn flush(
+    pending: &mut Vec<u8>,
+    finish: bool,
+    ty: TensorDType,
+    output: &mut Builder,
+    work: &mut Work,
+) -> Result<(), String> {
+    let mut rest = pending.as_slice();
+    while !rest.is_empty() && (finish || rest.len() >= MAX_CHUNK) {
+        let (bytes, tail) = rest.split_at(cut(rest));
+        let id = key(ty, bytes);
+        if output.seen.contains(&id) {
+            output.push(id, bytes.len(), &[])?;
+        } else {
+            work.reencoded_bytes += bytes.len();
+            output.push(id, bytes.len(), &native::encode_block(bytes, ty)?)?;
+        }
+        rest = tail;
+    }
+    let consumed = pending.len() - rest.len();
+    if consumed != 0 {
+        pending.drain(..consumed);
+    }
+    Ok(())
+}
+
 /// Apply an explicit destination layout to ordered source ranges. A split uses
 /// one call per output. Unmodified records retain the trust of the source pin.
 pub fn compose(
@@ -46,6 +74,7 @@ pub fn compose(
     let mut remaining = len;
     let mut output = Builder::new(json);
     let mut work = Work::default();
+    let mut pending = Vec::new();
     let mut last = None;
     let mut raw = Vec::new();
     for part in parts {
@@ -64,6 +93,7 @@ pub fn compose(
             let start = ends[i] - c.len;
             let stop = end.min(ends[i]);
             if first == start && stop == ends[i] {
+                flush(&mut pending, true, ty, &mut output, &mut work)?;
                 output.push(c.key, c.len, c.body)?;
                 work.copied_raw_bytes += c.len;
             } else {
@@ -75,14 +105,8 @@ pub fn compose(
                     raw = c.decode(ty)?;
                     last = Some(c.key);
                 }
-                let bytes = &raw[first - start..stop - start];
-                let id = key(ty, bytes);
-                if output.seen.contains(&id) {
-                    output.push(id, bytes.len(), &[])?
-                } else {
-                    work.reencoded_bytes += bytes.len();
-                    output.push(id, bytes.len(), &native::encode_block(bytes, ty)?)?;
-                }
+                pending.extend_from_slice(&raw[first - start..stop - start]);
+                flush(&mut pending, false, ty, &mut output, &mut work)?;
             }
             first = stop;
             i += 1;
@@ -91,6 +115,7 @@ pub fn compose(
     if remaining != 0 {
         return Err("short edit".into());
     }
+    flush(&mut pending, true, ty, &mut output, &mut work)?;
     Ok((output.finish(), work))
 }
 

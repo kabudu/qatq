@@ -366,6 +366,7 @@ fn standalone_fallback_whole_base_and_pins() {
     let delta = Bundle::open(&same, &sha, Some(&a)).unwrap();
     assert_eq!(delta.restore().unwrap(), raw);
     assert!(pack(&json, &raw, Some(&delta)).is_err());
+    assert!(qatq::checkpoint::portable::edit::compose(&json, &[delta], &[]).is_err());
     assert!(pack(&map(raw.len(), "f16"), &raw, Some(&a)).is_err());
     f.put("delta", &same);
     pass(f.run(&["portable", "layout", "delta", &sha, "saved"]));
@@ -515,6 +516,7 @@ fn compose_strided_heads_split_and_repartition() {
         .collect();
     let (heads, work) = compose(&map(10000, "bf16"), &[b], &parts).unwrap();
     assert!(work.decoded_bytes <= 40000);
+    assert!(heads.len() < 11000);
     let restored = Bundle::open(&heads, &hash(&heads), None)
         .unwrap()
         .restore()
@@ -545,4 +547,83 @@ fn compose_strided_heads_split_and_repartition() {
             .unwrap(),
         raw
     );
+}
+#[test]
+fn incompatible_proven_sources_and_zero_overhead() {
+    let f = Fixture::new();
+    let raw = data(8192);
+    let a = f.pack("a", &raw, "bf16");
+    let b = f.pack("b", &raw, "f16");
+    let r = pass(f.run(&["portable", "proof", "create", "a", &a, "0", "4096", "p"]));
+    let s = pass(f.run(&["portable", "proof", "create", "b", &b, "0", "4096", "q"]));
+    assert_eq!(f.get("p").len(), 85);
+    fail(
+        f.run(&[
+            "portable",
+            "proof",
+            "verify",
+            "p",
+            r.trim(),
+            "0",
+            "4096",
+            "raw",
+            "--also",
+            "q",
+            s.trim(),
+            "0",
+            "4096",
+        ]),
+        "incompatible",
+    );
+    fail(
+        f.run(&[
+            "portable",
+            "proof",
+            "verify",
+            "p",
+            r.trim(),
+            "0",
+            "4096",
+            "raw",
+            "--also",
+            "q",
+            s.trim(),
+            "0",
+            "12",
+        ]),
+        "length",
+    );
+    let report: Value = serde_json::from_str(&pass(f.run(&[
+        "portable",
+        "optimise",
+        "bf16",
+        "raw",
+        "fast",
+        "--max-decode-overhead",
+        "0%",
+    ])))
+    .unwrap();
+    let rows = report["candidates"].as_array().unwrap();
+    let fastest = rows
+        .iter()
+        .filter_map(|r| r["decode_ns"].as_u64())
+        .min()
+        .unwrap();
+    for row in rows {
+        assert_eq!(
+            row["rejected"].as_array().unwrap().is_empty(),
+            row["decode_ns"] == fastest
+        );
+    }
+    let tiny: Value = serde_json::from_str(&pass(f.run(&[
+        "portable",
+        "optimise",
+        "bf16",
+        "raw",
+        "fine",
+        "--random-access-granularity",
+        "4096",
+    ])))
+    .unwrap();
+    assert!(tiny["directory_root"].is_string());
 }
