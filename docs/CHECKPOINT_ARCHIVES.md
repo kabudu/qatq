@@ -102,3 +102,16 @@ restored the portable export for both dtypes. With the alternate snapshot
 already at the receiver, the delta exports requested 49 objects totalling
 86,228 f16 or 69,925 bf16 encoded bytes, excluding manifests and framing.
 See the [machine-readable results](../validation/checkpoint-v0.6.0/archive-results.json).
+
+## Compact selected snapshots (0.8.0)
+
+```sh
+new_pin=$(qatq checkpoint archive compact series.qatqarc "$index_sha" kept.qatqarc first last)
+qatq checkpoint archive verify kept.qatqarc "$new_pin"
+```
+
+Supply existing names once each. The new archive preserves source order and
+verifies all selected content including dependencies. Rebuild any external
+range index and parity against the new archive. See the
+[portable checkpoint guide](CHECKPOINT_V0_8.md#2-editing-and-archive-retention)
+for details on delta promotion and compressed editing.

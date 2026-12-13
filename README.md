@@ -33,6 +33,15 @@ or translate observed KV distortion into mathematical separation automatically.
   <img src="assets/qatq-architecture.svg" alt="QATQ architecture diagram showing exported tensors flowing through exact strategy search, QATC transport, and bit-identical restore">
 </p>
 
+## Portable checkpoints in development (0.8.0)
+
+Use [the portable checkpoint guide](docs/CHECKPOINT_V0_8.md) for shifted
+window reuse, editing compressed tensors, archive compaction, progressive
+inspection, range proofs and measured codec selection. Build this checkout
+with the checkpoint feature (enabled by default). The released 0.7.6 CLI
+can decode the optimiser's native output. Portable bundles and progressive
+streams require the new reader.
+
 ## Install
 
 Install all production CLIs from the v0.7.6 GitHub release:

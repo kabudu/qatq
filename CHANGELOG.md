@@ -4,6 +4,18 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+### Added
+
+- Add opt-in content-defined f16 and bf16 bundles with standalone or one-base restore.
+- Compose compressed ranges and compact existing archives by snapshot name.
+- Inspect independently verified sign, exponent and mantissa planes before exact restore.
+- Prove arbitrary value ranges against a trusted root without sending a full index.
+- Profile existing native codecs under explicit constraints. See [usage, costs and limits](docs/CHECKPOINT_V0_8.md).
+
+### Changed
+
+- Give concurrent checkpoint writes distinct staging names while retaining atomic publication.
+
 ## 0.7.6 - 2026-12-11
 
 ### Added
