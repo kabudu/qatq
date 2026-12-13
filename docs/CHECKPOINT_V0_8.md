@@ -479,6 +479,9 @@ produced a 917-byte PF02 proof for one value and verified it successfully.
 The original PF01 and standalone PB01 measurements below the reproduction
 instructions remain historical evidence only.
 
-Hosted jobs and Windows execution remain outstanding. The new CI matrix
-includes Ubuntu, Windows and macOS. No resource scheduler, network transfer
+[Hosted PR tests](https://github.com/kabudu/qatq/actions/runs/49152892140)
+passed on Ubuntu, Windows and macOS, including the independent PF02
+verifier. Linux ARM64 and the independent SageMath comparison also passed.
+[Line coverage](https://github.com/kabudu/qatq/actions/runs/49152892163)
+was 87.09% across the workspace. No resource scheduler, network transfer
 or migration code was introduced.
