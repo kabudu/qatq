@@ -2486,3 +2486,113 @@ fn adaptive_plan_prefers_better_warm_base_and_sends_a_target_base_once() {
             .all(|obj| obj["name"].as_str().unwrap().ends_with(".delta"))
     );
 }
+
+#[test]
+fn collective_lifecycle_and_isolated_publication() {
+    let f = Fixture::new();
+    let a: Vec<u8> = (0..131072u32)
+        .map(|i| i.wrapping_mul(117563).rotate_left(i % 29) as u8)
+        .collect();
+    let mut b = a.clone();
+    b[211] ^= 1;
+    let mut c = a.clone();
+    c[307] ^= 2;
+    let layout = json!({"version":1,"identity":identity(),"spans":[{"name":"k","first_token":0,"token_count":64,"len":a.len(),"dtype":"bf16"}]});
+    f.put("layout", layout.to_string());
+    f.put("a", &a);
+    f.put("b", &b);
+    f.put("c", &c);
+    let call = |args: &[&str]| f.run(&[&["portable", "collective"][..], args].concat());
+    let ok = |args: &[&str]| {
+        let result = call(args);
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    let pin = ok(&["pack", "layout", "file", "--train", "a", "a", "b", "c"]);
+    let stats: Value = serde_json::from_str(&ok(&["inspect", "file", &pin])).unwrap();
+    assert_eq!(stats["snapshots"], 3);
+    ok(&["batch", "file", &pin, "4", "0", "oa", "1", "ob", "2", "oc"]);
+    assert_eq!(f.get("oa"), a);
+    assert_eq!(f.get("ob"), b);
+    assert_eq!(f.get("oc"), c);
+    ok(&["range", "file", &pin, "1", "202", "230", "piece"]);
+    assert_eq!(f.get("piece"), b[202..230]);
+    let ab = ok(&["diff", "file", &pin, "0", "1", "ab"]);
+    let bc = ok(&["diff", "file", &pin, "1", "2", "bc"]);
+    let ac = ok(&["compose", "ab", &ab, "bc", &bc, "ac"]);
+    let rebased = ok(&["rebase", "ac", &ac, "ab", &ab, "newbc"]);
+    let cb = ok(&["invert", "newbc", &rebased, "cb"]);
+    ok(&["apply", "cb", &cb, "layout", "c", "reversed"]);
+    assert_eq!(f.get("reversed"), b);
+    assert!(
+        !call(&["apply", "cb", &cb, "layout", "a", "wrong"])
+            .status
+            .success()
+    );
+    assert!(!f.0.join("wrong").exists());
+    let mut file = f.get("file");
+    *file.last_mut().unwrap() ^= 1;
+    f.put("bad", file);
+    assert!(
+        !call(&["batch", "bad", &pin, "4", "0", "healthy", "2", "failed"])
+            .status
+            .success()
+    );
+    assert_eq!(f.get("healthy"), a);
+    assert!(!f.0.join("failed").exists());
+    assert!(
+        !call(&["restore", "file", &pin, "1", "healthy"])
+            .status
+            .success()
+    );
+    assert_eq!(f.get("healthy"), a);
+    ok(&["restore", "file", &pin, "2", "failed"]);
+    assert_eq!(f.get("failed"), c);
+}
+
+#[cfg(unix)]
+#[test]
+fn collective_mapped_read() {
+    use qatq::checkpoint::portable::collective::{Archive, pack};
+    use std::{io::Write, os::fd::AsRawFd};
+    let f = Fixture::new();
+    let raw = vec![17; 131072];
+    let layout = json!({"version":1,"identity":identity(),"spans":[{"name":"k","first_token":0,"token_count":64,"len":raw.len(),"dtype":"f16"}]});
+    let (bytes, pin) = pack(layout.to_string().as_bytes(), &[&raw]).unwrap();
+    let path = f.0.join("private");
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    fs::remove_file(path).unwrap();
+    file.write_all(&bytes).unwrap();
+    // SAFETY: This test exclusively owns an unlinked file of exactly this
+    // length. No writes or truncation occur while the read-only map exists.
+    let ptr = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            bytes.len(),
+            libc::PROT_READ,
+            libc::MAP_PRIVATE,
+            file.as_raw_fd(),
+            0,
+        )
+    };
+    assert_ne!(ptr, libc::MAP_FAILED);
+    {
+        // SAFETY: The successful mapping remains live for this scope.
+        let data = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), bytes.len()) };
+        let archive = Archive::open(data, &pin).unwrap();
+        let batch = archive.ranges(&[(0, 65530..65550)], 1).unwrap();
+        assert_eq!(batch.blocks, 1);
+        assert_eq!(batch.outputs[0].as_ref().unwrap(), &raw[65530..65550]);
+    }
+    // SAFETY: No live references remain and the mapping is released once.
+    assert_eq!(unsafe { libc::munmap(ptr, bytes.len()) }, 0);
+}

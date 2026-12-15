@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use qatq::{
-    checkpoint::portable::{edit, optimise, pack, progressive, proof, Bundle},
+    checkpoint::portable::{collective, edit, optimise, pack, progressive, proof, Bundle},
     TensorDType,
 };
 use sha2::{Digest, Sha256};
@@ -19,6 +19,18 @@ fuzz_target!(|bytes: &[u8]| {
         return;
     };
     // Reach parsers with arbitrary bytes and valid outer pins.
+    if let Some(n) = input.get(8..12) {
+        let size = u32::from_le_bytes(n.try_into().unwrap()) as usize;
+        if let Some(h) = input.get(..size.min(2 << 20)) {
+            if let Ok(a) = collective::Archive::open(input, &hash(h)) {
+                let i = usize::from(flags) % a.snapshots();
+                let _ = a.restore_range(i, 0..2);
+            }
+        }
+    }
+    if let Ok(d) = collective::Delta::open(input, &hash(input)) {
+        let _ = d.invert().encode();
+    }
     if let Ok(b) = Bundle::open(input, &hash(input), None) {
         let _ = b.restore();
     }
@@ -63,6 +75,27 @@ fuzz_target!(|bytes: &[u8]| {
         raw.len(),
         name
     );
+    if flags & 4 != 0 {
+        let mut peer = raw.to_vec();
+        corrupt(&mut peer);
+        let (mut file, pin) = collective::pack(layout.as_bytes(), &[raw, &peer]).unwrap();
+        let a = collective::Archive::open(&file, &pin).unwrap();
+        assert_eq!(a.restore(1).unwrap(), peer);
+        let (mut delta, p) = a.difference(0, 1).unwrap().encode();
+        let d = collective::Delta::open(&delta, &p).unwrap();
+        assert_eq!(d.apply(layout.as_bytes(), raw).unwrap(), peer);
+        corrupt(&mut delta);
+        assert!(collective::Delta::open(&delta, &p).is_err());
+        if let Ok(d) = collective::Delta::open(&delta, &hash(&delta)) {
+            let _ = d.apply(layout.as_bytes(), raw);
+        }
+        corrupt(&mut file);
+        if let Ok(reader) = collective::Archive::open(&file, &pin) {
+            if let Ok(out) = reader.restore(1) {
+                assert_eq!(out, peer)
+            }
+        }
+    }
     let mut packed = pack(layout.as_bytes(), raw, None).unwrap();
     let b = Bundle::open(&packed, &hash(&packed), None).unwrap();
     assert_eq!(b.restore().unwrap(), raw);

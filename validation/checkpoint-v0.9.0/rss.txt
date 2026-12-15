@@ -1,0 +1,5 @@
+target/bench1.log:           472629248  maximum resident set size
+target/bench2.log:           468615168  maximum resident set size
+target/bench3.log:           472334336  maximum resident set size
+target/bench4.log:           472514560  maximum resident set size
+target/bench5.log:           469778432  maximum resident set size

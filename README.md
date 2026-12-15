@@ -33,6 +33,18 @@ or translate observed KV distortion into mathematical separation automatically.
   <img src="assets/qatq-architecture.svg" alt="QATQ architecture diagram showing exported tensors flowing through exact strategy search, QATC transport, and bit-identical restore">
 </p>
 
+## Collective checkpoints in 0.9.0 (development)
+
+Restore several related f16 or bf16 snapshots together. The new opt-in
+collection format verifies shared blocks once per batch, stores beneficial
+XOR residuals, and supports aligned range access. An optional model profile
+trades CPU for space. Compose and rebase compatible deltas without rebuilding
+intermediate snapshots.
+
+Build this branch and run `qatq checkpoint portable collective --help`.
+See the [CLI and Rust guide](docs/CHECKPOINT_V0_9.md) for examples,
+trust boundaries, compatibility and [paired measurements](validation/checkpoint-v0.9.0/README.md).
+
 ## Portable checkpoints in 0.8.0
 
 Start with `qatq checkpoint portable select` for an existing v1 base. It

@@ -1,5 +1,6 @@
 //! Opt-in, local, content-defined checkpoints of canonical little-endian tensors.
-//! Supply SHA-256 pins from trusted metadata. The digest covers the entire file.
+//! Supply SHA-256 pins from trusted metadata. PB01 pins cover the whole file. CL01 authenticates an index with per-record commitments.
+pub mod collective;
 pub mod edit;
 pub mod optimise;
 pub mod progressive;
@@ -312,7 +313,8 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 }
 
 const HELP: &str =
-    "qatq checkpoint portable pack <layout.json> <raw> <out> [--base <bundle> <sha256>]
+    "qatq checkpoint portable collective --help
+qatq checkpoint portable pack <layout.json> <raw> <out> [--base <bundle> <sha256>]
 qatq checkpoint portable select <layout> <raw> <store> <out> [--base <v1-manifest> <sha256>]
 qatq checkpoint portable resolve <artifact> <pin> <identity> <store> <out> [--base <v1-manifest> <sha256>]
 qatq checkpoint portable restore <bundle> <sha256> <out> [--base <bundle> <sha256>]
@@ -333,6 +335,9 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
     if matches!(args, [] | [.., "--help" | "-h"]) {
         println!("{HELP}");
         return Ok(());
+    }
+    if let ["collective", rest @ ..] = args {
+        return collective::run(rest);
     }
     if matches!(args, ["select" | "resolve", ..]) {
         return select::run(args);

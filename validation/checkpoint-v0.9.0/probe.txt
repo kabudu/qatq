@@ -1,0 +1,16 @@
+doc f16 copy 395 51 16
+doc f16 suffix 233031 249838 12
+doc f16 bitflip 917561 7372 0
+doc f16 different 902447 950111 0
+doc bf16 copy 396 51 16
+doc bf16 suffix 194423 212950 12
+doc bf16 bitflip 733688 7372 0
+doc bf16 different 738268 795023 0
+phi f16 copy 395 51 16
+phi f16 suffix 45157 167905 12
+phi f16 bitflip 890471 7372 0
+phi f16 different 35248 651361 0
+phi bf16 copy 396 51 16
+phi bf16 suffix 31169 122981 12
+phi bf16 bitflip 721550 7372 0
+phi bf16 different 30497 471346 0
