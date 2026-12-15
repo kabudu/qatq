@@ -6,6 +6,8 @@ All notable changes to QATQ are recorded here.
 
 ### Added
 
+- Add an opt-in LG01 store for exact incremental and branched KV generations, head and layer transforms, bounded progressive restoration, reversible geometry predictors and automatic codec selection. See the [usage guide](docs/CHECKPOINT_V0_9.md#living-checkpoints).
+
 - Introduce opt-in CL01 collections for matching f16 and bf16 exports. Share verified blocks within a batch, select predictive XOR per tile, and optionally embed a trained channel profile.
 - Add aligned borrowed reads, independent per-member status, caller-owned restore destinations and XD01 diff, invert, compose, rebase and apply. See the [0.9.0 guide](docs/CHECKPOINT_V0_9.md). Existing formats and defaults remain available.
 

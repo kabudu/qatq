@@ -1,0 +1,25 @@
+
+running 1 test
+test checkpoint::portable::living::tests::living_large has been running for over 60 seconds
+test checkpoint::portable::living::tests::living_large ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 134 filtered out; finished in 115.58s
+
+      115.74 real       101.98 user         8.40 sys
+           142770176  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               11173  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                1857  voluntary context switches
+              267222  involuntary context switches
+       1708844971533  instructions retired
+        431791079017  cycles elapsed
+           141214176  peak memory footprint

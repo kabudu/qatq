@@ -33,7 +33,13 @@ or translate observed KV distortion into mathematical separation automatically.
   <img src="assets/qatq-architecture.svg" alt="QATQ architecture diagram showing exported tensors flowing through exact strategy search, QATC transport, and bit-identical restore">
 </p>
 
-## Collective checkpoints in 0.9.0 (development)
+## Living and collective checkpoints in 0.9.0 (development)
+
+Run `qatq checkpoint portable living --help` for variable-length checkpoint
+histories. Append or replace token rows, fork a prefix, compact or reorder
+layers and heads, and consume verified layers during inference. Automatic
+encoding is optional. See the [worked example](docs/CHECKPOINT_V0_9.md#living-checkpoints)
+and [measured tradeoffs](validation/checkpoint-v0.9.0/living/README.md).
 
 Restore several related f16 or bf16 snapshots together. The new opt-in
 collection format verifies shared blocks once per batch, stores beneficial

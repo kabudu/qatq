@@ -2596,3 +2596,41 @@ fn collective_mapped_read() {
     // SAFETY: No live references remain and the mapping is released once.
     assert_eq!(unsafe { libc::munmap(ptr, bytes.len()) }, 0);
 }
+#[test]
+fn living_cli() {
+    let f = Fixture::new();
+    let cmd = |args: &[&str]| f.run(&[&["portable", "living"][..], args].concat());
+    let run = |args: &[&str]| pass(cmd(args)).trim().to_owned();
+    assert!(run(&["--help"]).contains("pipeline"));
+    run(&["create", "store"]);
+    f.put(
+        "g",
+        json!({"identity":"c".repeat(64),"layers":[2,5],"heads":[0,1],"width":1,"dtype":"F16"})
+            .to_string(),
+    );
+    let data: Vec<u8> = (0..128).collect();
+    f.put("data", &data);
+    let id = run(&["append", "store", "new", "g", "3", "auto", "data"]);
+    run(&["pipeline", "store", &id, "2", "decoded"]);
+    assert_eq!(f.get("decoded"), data);
+    let p = run(&["prefix", "store", &id, "4"]);
+    let b = run(&["append", "store", &p, "g", "2", "fast", "data"]);
+    let compact = run(&["transform", "store", &b, "6", "reuse", "all", "all"]);
+    run(&["export", "store", &compact, "other"]);
+    run(&["verify", "other", &compact]);
+    run(&["forget", "store", &p]);
+    run(&["collect", "store"]);
+    assert!(!cmd(&["restore", "store", &id, "decoded"]).status.success());
+    assert_eq!(f.get("decoded"), data);
+    let bytes = f.get(format!("store/g-{id}"));
+    let meta: Value = serde_json::from_slice(&bytes).unwrap();
+    let obj = meta["streams"][3][2]["object"].as_str().unwrap();
+    f.put(format!("store/b-{obj}"), "truncated");
+    assert!(
+        !cmd(&["pipeline", "store", &id, "2", "bad"])
+            .status
+            .success()
+    );
+    assert!(!cmd(&["restore", "store", &id, "bad"]).status.success());
+    assert!(!f.0.join("bad").exists());
+}

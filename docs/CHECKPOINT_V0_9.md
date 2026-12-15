@@ -10,7 +10,79 @@
 - [x] M5 Aligned verified region access and CLI
 - [x] M6 Paired benchmarks, hardening, docs and review
 
-Each milestone includes Antigravity Neon review. Migration, scheduling, remote trust and placement stay in PermeantOS.
+See the [additional six milestones](../validation/checkpoint-v0.9.0/living/README.md) and the [living store](#living-checkpoints). Each milestone includes Antigravity Neon review. Migration, scheduling, remote trust and placement stay in PermeantOS.
+
+## Living checkpoints
+
+The optional LG01 store holds multiple exact generations with a variable token count. Use it when the producer already knows which rows changed. PB01, CL01 and LG01 are separate formats. An LG01 pin is the lowercase SHA-256 of one immutable JSON manifest. Obtain pins through trusted metadata. A pin provides neither confidentiality nor a signature. Keep one private directory per trust domain. Never point a store at an existing data directory. Use a local filesystem supporting advisory locks, hard links and atomic directory operations. The directory and its parents must remain under the owner's control. External writers, remote filesystems and moving the directory during use are unsupported.
+
+### Try it locally
+
+The example stores two layers, each containing K then V. Each stream contains token-major little-endian words ordered by head then channel. The 256-byte input contains four streams of eight tokens with two heads and two channels each. In production derive identity from a canonical description binding the model weights, runtime, layout and position semantics. LG01 cannot check that a supplied tail actually follows the prompt or that the model can use a subset of its heads.
+
+```sh
+set -eu
+q() { qatq checkpoint portable living "$@"; }
+python3 - <<'PY'
+import hashlib, json
+from pathlib import Path
+shape = dict(identity=hashlib.sha256(b"example model, layout and positions").hexdigest(),
+             layers=[0,1], heads=[0,1], width=2, dtype="F16")
+Path("geometry.json").write_text(json.dumps(shape))
+Path("kv.raw").write_bytes(bytes(range(256)))
+Path("row.raw").write_bytes(bytes(8))
+PY
+q create history
+a=$(q append history new geometry.json 4 fast kv.raw)
+q inspect history "$a"
+p=$(q prefix history "$a" 5)
+b=$(q append history "$p" geometry.json 4 auto kv.raw)
+c=$(q replace history "$b" 0 2 row.raw)
+d=$(q transform history "$c" 8 reuse all all)
+q export history "$d" standalone
+q verify standalone "$d"
+q pipeline standalone "$d" 2 streamed.raw
+q restore history "$c" full.raw
+cmp full.raw streamed.raw
+q restore history "$a" original.raw
+cmp kv.raw original.raw
+```
+
+Append takes equal-length tails in every stream. It writes only new payloads and updated metadata. Replace takes a zero-based stream index and first token and replaces complete rows, detaching affected dependent tiles. Prefix shares complete tiles and rewrites partial boundaries. Pass a previous pin to read or branch from that generation. Identical content can produce the same pin. There is no mutable current generation. Persist a new pin only after a successful commit. All manifest and payload files are synced before success, with directory barriers on Unix. Power-loss durability depends on the filesystem and storage device. A failed write can leave unreferenced files or an unpublished pin. A failed export can leave its new directory. Rollback means reopening a retained pin.
+
+Only use `forget <store> <pin>` after retiring **every** external alias of that pin. This removes the manifest permanently. Other generations reference their own objects, never another generation. Run `collect <store>` separately with exclusive access to remove unreferenced b- objects. Collection fails closed on unreadable surviving manifests and stops before sweeping above 1,048,576 unique live objects. A failed unlink during sweep may leave garbage for a retry. Files with other names, including abandoned staging files, are left alone.
+
+### Geometry, planning and compaction
+
+- Use `F16` or `Bf16`. Each axis has 1–512 distinct unsigned 32-bit IDs. Head width is 1–1,024 words. Tile size in rows times head count times width times two must fit in 1 MiB. The CLI accepts 256 MiB of tails or 64 MiB of replacement data in one call. The Rust API takes borrowed slices.
+- Each generation permits 262,144 tile references, 32 per immutable page and a 16 MiB root. Opening a pin reads the entire index. Appending still scales with metadata count. Inherited payloads are trusted by reference and verified on access. Run verify to audit all streams. Small appends incur per-file sync costs. Coalesce tails when latency matters.
+- `transform <store> <pin> <tile-rows> <reuse|fast|auto> <layers|all> <heads|all>` accepts comma-separated IDs in desired order. Use larger tiles before reaching the reference limit. Reuse preserves compatible independent payloads after verification. Other tiles decode through bounded buffers. Reordering or removing heads preserves selected words exactly. The transform does not convert dtype, infer model compatibility or adjust rotary positions.
+- Fast tries byte splitting with Zstd and raw fallback. Auto compares actual tile sizes including the codec byte. It trials raw, split, channel/head/token XOR, preceding paired layer XOR, sign/exponent/mantissa planes, transposed channels, head-major and channel-major within heads. Tags 0 through 9 follow this order. Only odd layer positions can predict from the preceding even position. Transform trials exclude the layer predictor. There is no external dictionary. Raw words preserve NaNs, subnormals and signed zero.
+- Use `Store::append_with` with `Some(Policy { max_decode_ns: Some(20_000_000), max_tile_work: Some(16 << 20) })` for automatic selection with estimates. The decode budget covers new tensors only. It allocates each tile its proportional share by raw bytes and excludes cross-layer predictors. Each competitive candidate is verified and timed three times in memory. These are hot CPU estimates excluding I/O. Buffer estimates exclude allocator overhead, Zstd contexts and the caller. Neither is a hard latency or RSS guarantee. An infeasible tile aborts publication. Counts in `Commit.plan` describe automatic trials. `written` counts newly written file contents, `reused` counts identical on-disk publication hits and `copied` counts preserved tile references in prefix or transform.
+
+### Progressive reads
+
+Use `qatq::checkpoint::portable::living::Store` and `snapshot(pin)`. The iterator from `tiles(stream)` verifies one tile at a time. `restore_into` verifies an entire stream of up to 64 MiB before changing the caller's destination. CLI restore and pipeline stage output without overwriting existing files.
+
+```rust
+use qatq::checkpoint::portable::living::Snapshot;
+use std::sync::atomic::AtomicBool;
+
+fn consume(snapshot: &Snapshot<'_>, cancel: &AtomicBool) -> Result<(), String> {
+    snapshot.with_workers(2, 1, cancel, |layers| {
+        for layer in layers {
+            let layer = layer?;
+            // Feed the verified K and V into a private inference context.
+            assert_eq!(layer.k.len(), layer.v.len());
+        }
+        Ok(())
+    })
+}
+```
+
+Each of 1–8 decoder workers has a bounded queue of 0–8 complete layers. The pipeline limits queued and in-flight raw layer bytes plus one consumer layer to 128 MiB. Worker scratch buffers, metadata and any outputs retained by the consumer are additional. Layers arrive in manifest order. Cancellation is cooperative between tiles. Exit the callback to unblock pending sends. A later failure cannot undo earlier callback actions. Keep the inference context private and discard it on any error. Publish tokens only after success. The included llama.cpp experiment is a test adapter for one CPU configuration. Migration, scheduling, remote trust and runtime integration remain outside the codec.
+
+See the [living benchmark report](../validation/checkpoint-v0.9.0/living/README.md) for controls, limitations and reproduction.
 
 ## When to use a collection
 
