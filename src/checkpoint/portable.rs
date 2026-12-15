@@ -1,6 +1,8 @@
 //! Opt-in, local, content-defined checkpoints of canonical little-endian tensors.
-//! Supply SHA-256 pins from trusted metadata. The digest covers the entire file.
+//! Supply SHA-256 pins from trusted metadata. PB01 pins cover the whole file. CL01 authenticates an index with per-record commitments.
+pub mod collective;
 pub mod edit;
+pub mod living;
 pub mod optimise;
 pub mod progressive;
 pub mod proof;
@@ -311,8 +313,10 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
     read_bounded(Path::new(path), MAX_FILE)
 }
 
-const HELP: &str =
-    "qatq checkpoint portable pack <layout.json> <raw> <out> [--base <bundle> <sha256>]
+pub(crate) const HELP: &str =
+    "qatq checkpoint portable living --help
+qatq checkpoint portable collective --help
+qatq checkpoint portable pack <layout.json> <raw> <out> [--base <bundle> <sha256>]
 qatq checkpoint portable select <layout> <raw> <store> <out> [--base <v1-manifest> <sha256>]
 qatq checkpoint portable resolve <artifact> <pin> <identity> <store> <out> [--base <v1-manifest> <sha256>]
 qatq checkpoint portable restore <bundle> <sha256> <out> [--base <bundle> <sha256>]
@@ -330,9 +334,15 @@ Select accepts up to 64 MiB f16 or bf16 and prints JSON with format, sha256 and 
 Without --base, layout checks only the pinned header and layout. Progressive inspect level 0 reports stream metadata. Levels 1-3 report statistics.";
 
 pub(super) fn run(args: &[&str]) -> Result<(), String> {
+    if let ["living", rest @ ..] = args {
+        return living::run(rest);
+    }
     if matches!(args, [] | [.., "--help" | "-h"]) {
         println!("{HELP}");
         return Ok(());
+    }
+    if let ["collective", rest @ ..] = args {
+        return collective::run(rest);
     }
     if matches!(args, ["select" | "resolve", ..]) {
         return select::run(args);
@@ -414,3 +424,6 @@ fn header<'a>(
     }
     Ok((layout_bytes, count, bytes))
 }
+
+#[doc(hidden)]
+pub mod guided;

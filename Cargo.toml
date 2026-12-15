@@ -1,6 +1,6 @@
 [package]
 name = "qatq"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.96"
 default-run = "qatq"
@@ -33,11 +33,15 @@ include = [
     "scripts/**",
     "validation/**",
     "docs/ARCHITECTURE.md",
+    "docs/START_HERE.md",
+    "docs/layout-example.json",
+    "docs/LLAMA_CPP_KV_CAPTURE.md",
     "docs/CHECKPOINT_ARCHIVES.md",
     "docs/CHECKPOINT_V0_5.md",
     "docs/CHECKPOINT_V0_6.md",
     "docs/CHECKPOINT_V0_7.md",
     "docs/CHECKPOINT_V0_8.md",
+    "docs/CHECKPOINT_V0_9.md",
     "docs/oracle/**",
     "docs/CREDITS.md",
     "docs/FIXTURES.md",

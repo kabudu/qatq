@@ -12,7 +12,7 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-c78a55?style=flat-square"></a>
   <img alt="Rust edition 2024" src="https://img.shields.io/badge/rust%20edition-2024-547182?style=flat-square">
   <img alt="MSRV 1.96" src="https://img.shields.io/badge/MSRV-1.96-8a8f90?style=flat-square">
-  <img alt="QATQ release 0.8.0" src="https://img.shields.io/badge/release-0.8.0-2a4e66?style=flat-square">
+  <img alt="QATQ release 0.9.0" src="https://img.shields.io/badge/release-0.9.0-2a4e66?style=flat-square">
 </p>
 
 # QATQ
@@ -33,33 +33,28 @@ or translate observed KV distortion into mathematical separation automatically.
   <img src="assets/qatq-architecture.svg" alt="QATQ architecture diagram showing exported tensors flowing through exact strategy search, QATC transport, and bit-identical restore">
 </p>
 
-## Portable checkpoints in 0.8.0
+## Start here
 
-Start with `qatq checkpoint portable select` for an existing v1 base. It
-preserves the conventional cold and aligned-append paths. On shifted data it
-can reduce new bytes at the cost of extra local compute. Use `resolve` for
-the selected artifact. See [matched measurements](docs/CHECKPOINT_V0_8.md#matched-comparison).
+[Get started](docs/START_HERE.md#get-started) · [How-to guides](docs/START_HERE.md#how-to-guides) · [Choosing a strategy](docs/START_HERE.md#choosing-a-strategy) · [Reference](docs/START_HERE.md#reference) · [Research and engineering](docs/START_HERE.md#research-and-engineering)
 
-Use [the portable checkpoint guide](docs/CHECKPOINT_V0_8.md) for shifted
-window reuse, editing compressed tensors, archive compaction, progressive
-inspection, range proofs and measured codec selection. The checkpoint feature
-is enabled by default. The 0.7.6 CLI
-can decode the optimiser's native output. Portable bundles and progressive
-streams require the new reader.
+For one tensor, use the exact compression example below. For a KV checkpoint,
+[save, verify and restore a small sample](docs/START_HERE.md#your-first-checkpoint).
+Use `qatq --version` to check your installation. For older portable readers,
+add `--compat 0.8` to `qatq save`.
 
 ## Install
 
-Install all production CLIs from the v0.8.0 GitHub release:
+Install all production CLIs from the v0.9.0 GitHub release:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/kabudu/qatq/releases/download/v0.8.0/qatq-installer.sh | sh
+  https://github.com/kabudu/qatq/releases/download/v0.9.0/qatq-installer.sh | sh
 ```
 
 On Windows:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/kabudu/qatq/releases/download/v0.8.0/qatq-installer.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/kabudu/qatq/releases/download/v0.9.0/qatq-installer.ps1 | iex"
 ```
 
 Or build the codec from source:
@@ -105,6 +100,38 @@ lossless product claims apply only to `qatq-exact` and QATC.
 For runtime capture integration, see
 [`docs/LLAMA_CPP_KV_CAPTURE.md`](docs/LLAMA_CPP_KV_CAPTURE.md). For the wire and
 strategy design, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+## Living and collective checkpoints in 0.9.0
+
+Run `qatq checkpoint portable living --help` for variable-length checkpoint
+histories. Append or replace token rows, fork a prefix, compact or reorder
+layers and heads, and consume verified layers during inference. Automatic
+encoding is optional. [Seal a generation](docs/CHECKPOINT_V0_9.md#single-file-checkpoints) for single-file restores or compare the full encoded size with standalone PB01. See the [worked example](docs/CHECKPOINT_V0_9.md#living-checkpoints)
+and [measured tradeoffs](validation/checkpoint-v0.9.0/living/README.md).
+
+Restore several related f16 or bf16 snapshots together. The new opt-in
+collection format verifies shared blocks once per batch, stores beneficial
+XOR residuals, and supports aligned range access. An optional model profile
+trades CPU for space. Compose and rebase compatible deltas without rebuilding
+intermediate snapshots.
+
+Run `qatq checkpoint portable collective --help`.
+See the [CLI and Rust guide](docs/CHECKPOINT_V0_9.md) for examples,
+trust boundaries, compatibility and [paired measurements](validation/checkpoint-v0.9.0/README.md).
+
+## Portable checkpoints in 0.8.0
+
+Start with `qatq checkpoint portable select` for an existing v1 base. It
+preserves the conventional cold and aligned-append paths. On shifted data it
+can reduce new bytes at the cost of extra local compute. Use `resolve` for
+the selected artifact. See [matched measurements](docs/CHECKPOINT_V0_8.md#matched-comparison).
+
+Use [the portable checkpoint guide](docs/CHECKPOINT_V0_8.md) for shifted
+window reuse, editing compressed tensors, archive compaction, progressive
+inspection, range proofs and measured codec selection. The checkpoint feature
+is enabled by default. The 0.7.6 CLI
+can decode the optimiser's native output. Portable bundles and progressive
+streams require the new reader.
 
 ## Capacity Oracle
 

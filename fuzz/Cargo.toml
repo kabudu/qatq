@@ -59,3 +59,11 @@ test = false
 doc = false
 bench = false
 required-features = ["checkpoint"]
+
+[[bin]]
+name = "living"
+path = "fuzz_targets/living.rs"
+test = false
+doc = false
+bench = false
+required-features = ["checkpoint"]

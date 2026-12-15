@@ -22,16 +22,46 @@ const STREAM_IO_BUF_BYTES: usize = 256 * 1024;
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
+mod help;
+mod simple;
 fn main() {
-    if let Err(error) = run() {
+    let mut recovery = None;
+    if let Err(error) = run(&mut recovery) {
+        #[cfg(feature = "checkpoint")]
+        if matches!(
+            env::args().nth(1).as_deref(),
+            Some(
+                "compress" | "decompress" | "save" | "restore" | "verify" | "inspect" | "recommend"
+            )
+        ) && env::args()
+            .skip(2)
+            .take_while(|a| a != "--")
+            .any(|a| a == "--json")
+        {
+            let mut result = serde_json::json!({"error":error});
+            if let Some((file, pin)) = recovery {
+                result["backup"] = serde_json::json!(file);
+                result["pin"] = serde_json::json!(pin);
+            }
+            eprintln!("{result}");
+            std::process::exit(1);
+        }
         eprintln!("qatq: {error}");
         std::process::exit(1);
     }
 }
 
-fn run() -> Result<(), String> {
+fn run(_recovery: &mut Option<(String, String)>) -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
+    if help::handle(&args[1..])? {
+        return Ok(());
+    }
     match args.get(1).map(String::as_str) {
+        Some(cmd @ ("compress" | "decompress")) => simple::run(cmd, &args[2..]),
+        #[cfg(feature = "checkpoint")]
+        Some("save" | "restore" | "verify" | "inspect" | "recommend") => {
+            qatq::checkpoint::portable::guided::run(&args[1..], _recovery)
+        }
         Some("encode") => encode_command(&args[2..]),
         Some("encode-chunked") => encode_chunked_command(&args[2..]),
         Some("decode") => decode_command(&args[2..]),

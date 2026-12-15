@@ -1,0 +1,75 @@
+qwen single PB / sealed / loose LG / adaptive / raw file / sharded PB / resident
+bytes 10862515 10598340 10603001 10587987 12582912 10863117 0
+size reduction vs single PB, including 32 bytes per pin 2.43% 2.53%
+warm disk read bytes min/max, zero count 0 0 252
+median ms 33.363 16.163 16.046 16.090 12.966 19.440 12.619
+p95 ms 39.307 20.800 20.662 21.450 18.750 25.414 17.563
+arm 1, baseline 0 speedup 2.064x, matched wins 42/42, process range 2.053..2.381
+arm 1, baseline 5 speedup 1.203x, matched wins 42/42, process range 1.172..1.314
+arm 1, baseline 2 speedup 0.993x, matched wins 25/42, process range 0.974..1.051
+arm 1, baseline 4 speedup 0.802x, matched wins 8/42, process range 0.802..0.918
+arm 3, baseline 0 speedup 2.074x, matched wins 42/42, process range 2.065..2.249
+arm 3, baseline 5 speedup 1.208x, matched wins 39/42, process range 1.221..1.250
+arm 3, baseline 2 speedup 0.997x, matched wins 27/42, process range 0.993..1.036
+arm 3, baseline 4 speedup 0.806x, matched wins 9/42, process range 0.836..0.923
+cold disk read bytes min/max, zero count 10588160 12582912 0
+median ms 38.182 16.492 19.907 16.873 17.516 22.908 13.177
+p95 ms 46.650 28.116 80.577 41.244 28.515 31.572 17.519
+arm 1, baseline 0 speedup 2.315x, matched wins 40/42, process range 1.982..2.297
+arm 1, baseline 5 speedup 1.389x, matched wins 37/42, process range 1.246..1.322
+arm 1, baseline 2 speedup 1.207x, matched wins 39/42, process range 1.112..1.138
+arm 1, baseline 4 speedup 1.062x, matched wins 23/42, process range 0.999..1.048
+arm 3, baseline 0 speedup 2.263x, matched wins 39/42, process range 2.078..2.374
+arm 3, baseline 5 speedup 1.358x, matched wins 37/42, process range 1.306..1.343
+arm 3, baseline 2 speedup 1.180x, matched wins 41/42, process range 1.113..1.194
+arm 3, baseline 4 speedup 1.038x, matched wins 27/42, process range 1.035..1.063
+phi single PB / sealed / loose LG / adaptive / raw file / sharded PB / resident
+bytes 57944713 56604900 56611032 56520518 67108864 57945426 0
+size reduction vs single PB, including 32 bytes per pin 2.31% 2.46%
+warm disk read bytes min/max, zero count 0 163840 250
+median ms 173.137 66.466 68.689 66.155 61.940 87.925 53.633
+p95 ms 216.168 96.238 101.693 122.350 82.305 124.833 74.534
+arm 1, baseline 0 speedup 2.605x, matched wins 42/42, process range 2.207..2.761
+arm 1, baseline 5 speedup 1.323x, matched wins 39/42, process range 1.255..1.404
+arm 1, baseline 2 speedup 1.033x, matched wins 21/42, process range 0.999..1.065
+arm 1, baseline 4 speedup 0.932x, matched wins 7/42, process range 0.893..0.940
+arm 3, baseline 0 speedup 2.617x, matched wins 41/42, process range 2.318..2.816
+arm 3, baseline 5 speedup 1.329x, matched wins 38/42, process range 1.318..1.432
+arm 3, baseline 2 speedup 1.038x, matched wins 23/42, process range 1.019..1.050
+arm 3, baseline 4 speedup 0.936x, matched wins 9/42, process range 0.908..0.946
+cold disk read bytes min/max, zero count 56520704 67108864 0
+median ms 181.654 70.371 74.435 71.022 75.267 105.436 54.088
+p95 ms 261.028 110.381 107.633 192.606 108.612 145.223 78.813
+arm 1, baseline 0 speedup 2.581x, matched wins 41/42, process range 2.407..2.838
+arm 1, baseline 5 speedup 1.498x, matched wins 40/42, process range 1.383..1.542
+arm 1, baseline 2 speedup 1.058x, matched wins 30/42, process range 1.034..1.087
+arm 1, baseline 4 speedup 1.070x, matched wins 31/42, process range 1.025..1.098
+arm 3, baseline 0 speedup 2.558x, matched wins 41/42, process range 2.453..2.844
+arm 3, baseline 5 speedup 1.485x, matched wins 38/42, process range 1.410..1.545
+arm 3, baseline 2 speedup 1.048x, matched wins 32/42, process range 1.054..1.090
+arm 3, baseline 4 speedup 1.060x, matched wins 30/42, process range 1.044..1.100
+smol single PB / sealed / loose LG / adaptive / raw file / sharded PB / resident
+bytes 20392005 20513800 20519613 20392005 23592960 20392670 0
+size reduction vs single PB, including 32 bytes per pin -0.60% 0.00%
+warm disk read bytes min/max, zero count 0 0 252
+median ms 48.410 13.709 14.434 48.888 10.694 21.058 7.942
+p95 ms 55.112 18.722 21.659 56.421 15.800 26.106 16.025
+arm 1, baseline 0 speedup 3.531x, matched wins 42/42, process range 3.386..4.047
+arm 1, baseline 5 speedup 1.536x, matched wins 41/42, process range 1.409..1.684
+arm 1, baseline 2 speedup 1.053x, matched wins 29/42, process range 1.014..1.114
+arm 1, baseline 4 speedup 0.780x, matched wins 3/42, process range 0.660..0.859
+arm 3, baseline 0 speedup 0.990x, matched wins 19/42, process range 0.987..1.000
+arm 3, baseline 5 speedup 0.431x, matched wins 1/42, process range 0.413..0.452
+arm 3, baseline 2 speedup 0.295x, matched wins 0/42, process range 0.273..0.323
+arm 3, baseline 4 speedup 0.219x, matched wins 0/42, process range 0.163..0.249
+cold disk read bytes min/max, zero count 20393984 23592960 0
+median ms 53.320 16.532 25.675 53.532 15.659 26.556 7.716
+p95 ms 60.244 20.121 27.890 59.125 19.451 56.048 12.369
+arm 1, baseline 0 speedup 3.225x, matched wins 42/42, process range 3.201..3.319
+arm 1, baseline 5 speedup 1.606x, matched wins 41/42, process range 1.504..1.683
+arm 1, baseline 2 speedup 1.553x, matched wins 41/42, process range 1.521..1.595
+arm 1, baseline 4 speedup 0.947x, matched wins 14/42, process range 0.929..1.039
+arm 3, baseline 0 speedup 0.996x, matched wins 22/42, process range 0.989..1.016
+arm 3, baseline 5 speedup 0.496x, matched wins 3/42, process range 0.477..0.515
+arm 3, baseline 2 speedup 0.480x, matched wins 0/42, process range 0.467..0.506
+arm 3, baseline 4 speedup 0.293x, matched wins 0/42, process range 0.277..0.321

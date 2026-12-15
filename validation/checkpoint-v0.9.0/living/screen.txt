@@ -1,0 +1,8 @@
+f16 v080 PB01 3438533 cli_ms 12.903
+rawZ split channel head128 token layer [3231292 2895875 3046792 3098337 3195392 3824902] oracle_no_layer 2895875
+identical prefix rows True append8_fraction 0.015625 branch16_ideal_savings 0.703125 first_layer_fraction 0.5 retile_input_bytes 262144
+split+estimated framing [(32, 3762900), (128, 3114534), (512, 2897187)]
+bf16 v080 PB01 2774133 cli_ms 11.399
+rawZ split channel head128 token layer [2733949 2317787 2403195 2431436 2549293 3031200] oracle_no_layer 2317787
+identical prefix rows True append8_fraction 0.015625 branch16_ideal_savings 0.703125 first_layer_fraction 0.5 retile_input_bytes 262144
+split+estimated framing [(32, 3132462), (128, 2478612), (512, 2319099)]

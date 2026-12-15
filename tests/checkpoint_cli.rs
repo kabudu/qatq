@@ -2486,3 +2486,458 @@ fn adaptive_plan_prefers_better_warm_base_and_sends_a_target_base_once() {
             .all(|obj| obj["name"].as_str().unwrap().ends_with(".delta"))
     );
 }
+
+#[test]
+fn collective_lifecycle_and_isolated_publication() {
+    let f = Fixture::new();
+    let a: Vec<u8> = (0..131072u32)
+        .map(|i| i.wrapping_mul(117563).rotate_left(i % 29) as u8)
+        .collect();
+    let mut b = a.clone();
+    b[211] ^= 1;
+    let mut c = a.clone();
+    c[307] ^= 2;
+    let layout = json!({"version":1,"identity":identity(),"spans":[{"name":"k","first_token":0,"token_count":64,"len":a.len(),"dtype":"bf16"}]});
+    f.put("layout", layout.to_string());
+    f.put("a", &a);
+    f.put("b", &b);
+    f.put("c", &c);
+    let call = |args: &[&str]| f.run(&[&["portable", "collective"][..], args].concat());
+    let ok = |args: &[&str]| {
+        let result = call(args);
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    let pin = ok(&["pack", "layout", "file", "--train", "a", "a", "b", "c"]);
+    let stats: Value = serde_json::from_str(&ok(&["inspect", "file", &pin])).unwrap();
+    assert_eq!(stats["snapshots"], 3);
+    ok(&["batch", "file", &pin, "4", "0", "oa", "1", "ob", "2", "oc"]);
+    assert_eq!(f.get("oa"), a);
+    assert_eq!(f.get("ob"), b);
+    assert_eq!(f.get("oc"), c);
+    ok(&["range", "file", &pin, "1", "202", "230", "piece"]);
+    assert_eq!(f.get("piece"), b[202..230]);
+    let ab = ok(&["diff", "file", &pin, "0", "1", "ab"]);
+    let bc = ok(&["diff", "file", &pin, "1", "2", "bc"]);
+    let ac = ok(&["compose", "ab", &ab, "bc", &bc, "ac"]);
+    let rebased = ok(&["rebase", "ac", &ac, "ab", &ab, "newbc"]);
+    let cb = ok(&["invert", "newbc", &rebased, "cb"]);
+    ok(&["apply", "cb", &cb, "layout", "c", "reversed"]);
+    assert_eq!(f.get("reversed"), b);
+    assert!(
+        !call(&["apply", "cb", &cb, "layout", "a", "wrong"])
+            .status
+            .success()
+    );
+    assert!(!f.0.join("wrong").exists());
+    let mut file = f.get("file");
+    *file.last_mut().unwrap() ^= 1;
+    f.put("bad", file);
+    assert!(
+        !call(&["batch", "bad", &pin, "4", "0", "healthy", "2", "failed"])
+            .status
+            .success()
+    );
+    assert_eq!(f.get("healthy"), a);
+    assert!(!f.0.join("failed").exists());
+    assert!(
+        !call(&["restore", "file", &pin, "1", "healthy"])
+            .status
+            .success()
+    );
+    assert_eq!(f.get("healthy"), a);
+    ok(&["restore", "file", &pin, "2", "failed"]);
+    assert_eq!(f.get("failed"), c);
+}
+
+#[cfg(unix)]
+#[test]
+fn collective_mapped_read() {
+    use qatq::checkpoint::portable::collective::{Archive, pack};
+    use std::{io::Write, os::fd::AsRawFd};
+    let f = Fixture::new();
+    let raw = vec![17; 131072];
+    let layout = json!({"version":1,"identity":identity(),"spans":[{"name":"k","first_token":0,"token_count":64,"len":raw.len(),"dtype":"f16"}]});
+    let (bytes, pin) = pack(layout.to_string().as_bytes(), &[&raw]).unwrap();
+    let path = f.0.join("private");
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    fs::remove_file(path).unwrap();
+    file.write_all(&bytes).unwrap();
+    // SAFETY: This test exclusively owns an unlinked file of exactly this
+    // length. No writes or truncation occur while the read-only map exists.
+    let ptr = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            bytes.len(),
+            libc::PROT_READ,
+            libc::MAP_PRIVATE,
+            file.as_raw_fd(),
+            0,
+        )
+    };
+    assert_ne!(ptr, libc::MAP_FAILED);
+    {
+        // SAFETY: The successful mapping remains live for this scope.
+        let data = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), bytes.len()) };
+        let archive = Archive::open(data, &pin).unwrap();
+        let batch = archive.ranges(&[(0, 65530..65550)], 1).unwrap();
+        assert_eq!(batch.blocks, 1);
+        assert_eq!(batch.outputs[0].as_ref().unwrap(), &raw[65530..65550]);
+    }
+    // SAFETY: No live references remain and the mapping is released once.
+    assert_eq!(unsafe { libc::munmap(ptr, bytes.len()) }, 0);
+}
+#[test]
+fn living_cli() {
+    let f = Fixture::new();
+    let cmd = |args: &[&str]| f.run(&[&["portable", "living"][..], args].concat());
+    let run = |args: &[&str]| pass(cmd(args)).trim().to_owned();
+    assert!(run(&["--help"]).contains("pipeline"));
+    run(&["create", "store"]);
+    f.put(
+        "g",
+        json!({"identity":"c".repeat(64),"layers":[2,5],"heads":[0,1],"width":1,"dtype":"F16"})
+            .to_string(),
+    );
+    let data: Vec<u8> = (0..128).collect();
+    f.put("data", &data);
+    let id = run(&["append", "store", "new", "g", "3", "auto", "data"]);
+    run(&["pipeline", "store", &id, "2", "decoded"]);
+    assert_eq!(f.get("decoded"), data);
+    let sealed = run(&["seal", "store", &id, "cache.lp"]);
+    let pin = sealed.strip_prefix("LP01 ").unwrap();
+    f.json_cli(&["verify", "cache.lp", "--pin", pin]);
+    f.json_cli(&["restore", "cache.lp", "guided", "--pin", pin]);
+    assert_eq!(f.get("guided"), data);
+    run(&["unseal", "cache.lp", pin, "exact"]);
+    assert_eq!(f.get("exact"), data);
+    let mut damaged = f.get("cache.lp");
+    *damaged.last_mut().unwrap() ^= 1;
+    f.put("damaged", damaged);
+    fail(cmd(&["unseal", "damaged", pin, "partial"]), "hash mismatch");
+    assert!(!f.0.join("partial").exists());
+    fail(
+        cmd(&["seal-adaptive-llama", "store", &id, "unsupported"]),
+        "dense llama",
+    );
+    assert!(!f.0.join("unsupported").exists());
+    // A second process must not mutate the store during a read session.
+    let held = qatq::checkpoint::portable::living::Store::open(&f.0.join("store")).unwrap();
+    fail(cmd(&["forget", "store", &id]), "checkpoint store is locked");
+    drop(held);
+    f.put("rows", [170u8; 8]);
+    // Stream index 2, rows 2 and 3, crossing a three-row tile boundary.
+    let changed = run(&["replace", "store", &id, "2", "2", "rows"]);
+    run(&["restore", "store", &changed, "changed"]);
+    let mut expected = data.clone();
+    expected[72..80].fill(170);
+    assert_eq!(f.get("changed"), expected);
+    run(&["verify", "store", &id]);
+    let p = run(&["prefix", "store", &id, "4"]);
+    let b = run(&["append", "store", &p, "g", "2", "fast", "data"]);
+    let compact = run(&["transform", "store", &b, "6", "reuse", "all", "all"]);
+    run(&["export", "store", &compact, "other"]);
+    run(&["verify", "other", &compact]);
+    run(&["forget", "store", &p]);
+    run(&["collect", "store"]);
+    assert!(!cmd(&["restore", "store", &id, "decoded"]).status.success());
+    assert_eq!(f.get("decoded"), data);
+    let bytes = f.get(format!("store/g-{id}"));
+    let meta: Value = serde_json::from_slice(&bytes).unwrap();
+    let obj = meta["streams"][3][2]["object"].as_str().unwrap();
+    f.put(format!("store/b-{obj}"), "truncated");
+    assert!(
+        !cmd(&["pipeline", "store", &id, "2", "bad"])
+            .status
+            .success()
+    );
+    assert!(!cmd(&["restore", "store", &id, "bad"]).status.success());
+    assert!(!f.0.join("bad").exists());
+}
+
+impl Fixture {
+    fn cli(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_qatq"))
+            .current_dir(&self.0)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+    fn json_cli(&self, args: &[&str]) -> Value {
+        serde_json::from_str(&pass(self.cli(&[args, &["--json"]].concat()))).unwrap()
+    }
+}
+#[test]
+fn guided_cli_help_and_tensors() {
+    let f = Fixture::new();
+    for (cmd, contains) in [
+        ("--help", "qatq compress"),
+        ("--version", env!("CARGO_PKG_VERSION")),
+        ("encode --help", "--mode"),
+        ("checkpoint portable collective --help", "batch"),
+        ("checkpoint portable living seal --help", "<new-file>"),
+        ("checkpoint portable progressive --help", "<header-pin>"),
+        ("checkpoint archive index --help", "--parity-layout"),
+        ("checkpoint native --help", "--indexed-sub-blocks"),
+        ("checkpoint portable --help", "collective"),
+        ("save --help", "--layout"),
+        ("recommend -h", "--profile"),
+        ("verify --help", "--pin"),
+        ("inspect --help", "untrusted"),
+        ("restore --help", "--member"),
+    ] {
+        let text = pass(f.cli(&cmd.split_whitespace().collect::<Vec<_>>()));
+        assert!(text.contains(contains), "{cmd}: {text}");
+        assert!(text.lines().all(|l| l.len() <= 80), "{text}");
+    }
+    for shell in ["bash", "zsh", "fish"] {
+        assert!(pass(f.cli(&["completions", shell])).contains("recommend"));
+    }
+    let data = (0..=255).collect::<Vec<u8>>();
+    f.put("tensor", &data);
+    f.put("--dash", &data);
+    pass(f.cli(&["compress", "--", "--dash", "--packed"]));
+    pass(f.cli(&["decompress", "--", "--packed", "--restored"]));
+    assert_eq!(f.get("--restored"), data);
+    for ty in ["f16", "bf16", "f32"] {
+        let old = format!("{ty}.old");
+        let new = format!("{ty}.new");
+        let decoded = format!("{ty}.raw");
+        pass(f.cli(&["encode", "--dtype", ty, "tensor", &old]));
+        assert_eq!(
+            f.json_cli(&["compress", "tensor", &new, "--dtype", ty, "--dry-run"])["dry_run"],
+            true
+        );
+        assert!(!f.0.join(&new).exists());
+        f.json_cli(&[
+            "compress",
+            "tensor",
+            &new,
+            "--dtype",
+            ty,
+            "--progress",
+            "--explain",
+        ]);
+        assert_eq!(f.get(&old), f.get(&new));
+        pass(f.cli(&["decompress", &old, &decoded]));
+        assert_eq!(f.get(&decoded), data);
+        fail(f.cli(&["decompress", &old, &decoded]), "new output");
+    }
+}
+#[test]
+fn guided_cli_profiles_and_recovery() {
+    let f = Fixture::new();
+    let raw = (0..=255).cycle().take(8192).collect::<Vec<u8>>();
+    f.put("input", &raw);
+    for ty in ["f16", "bf16"] {
+        f.put(
+            "layout",
+            json!({"version":1,"identity":identity(),"spans":[span("kv",raw.len(),ty)]})
+                .to_string(),
+        );
+        for profile in ["balanced", "size", "speed", "resilient"] {
+            let name = format!("{ty}-{profile}");
+            let restored = format!("{name}.raw");
+            let flags = &["--layout", "layout", "--profile", profile];
+            let save = [&["save", "input", &name][..], flags].concat();
+            let dry = f.json_cli(&[&save[..], &["--dry-run", "--explain"]].concat());
+            assert!(dry.get("pin").is_none() && !f.0.join(&name).exists());
+            let r = f.json_cli(&[&["recommend", "input"][..], flags].concat());
+            let options = r["candidates"].as_array().unwrap();
+            for row in options {
+                let mut samples = row["restore_samples_ns"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_u64().unwrap())
+                    .collect::<Vec<_>>();
+                assert_eq!(samples.len(), 5);
+                samples.sort_unstable();
+                assert_eq!(row["median_restore_ns"], samples[2]);
+            }
+            if profile == "size" {
+                assert_eq!(
+                    r["file_bytes"],
+                    options
+                        .iter()
+                        .map(|v| v["bytes"].as_u64().unwrap())
+                        .min()
+                        .unwrap()
+                );
+            }
+            if profile == "speed" {
+                assert_eq!(
+                    r["format"],
+                    options
+                        .iter()
+                        .min_by_key(|v| v["median_restore_ns"].as_u64())
+                        .unwrap()["format"]
+                );
+            }
+            let saved = f.json_cli(&save);
+            let pin = saved["pin"].as_str().unwrap();
+            let bytes = f.get(&name);
+            assert_eq!(saved["file_bytes"], bytes.len());
+            assert_eq!(f.json_cli(&["inspect", &name])["verified"], false);
+            assert_eq!(
+                f.json_cli(&["verify", &name, "--pin", pin])["verified"],
+                true
+            );
+            assert_eq!(
+                f.json_cli(&["restore", &name, &restored, "--pin", pin, "--dry-run"])["dry_run"],
+                true
+            );
+            assert!(!f.0.join(&restored).exists());
+            let old = format!("{restored}.old");
+            if saved["format"] == "PB01" {
+                pass(f.run(&["portable", "restore", &name, pin, &old]));
+            } else {
+                pass(f.run(&["portable", "collective", "restore", &name, pin, "0", &old]));
+            }
+            assert_eq!(f.get(&old), raw);
+            let mut damaged = bytes.clone();
+            *damaged.last_mut().unwrap() ^= 1;
+            f.put(&name, &damaged);
+            let bad = f.cli(&["restore", &name, &restored, "--pin", pin, "--json"]);
+            assert!(!bad.status.success() && bad.stdout.is_empty());
+            assert!(serde_json::from_slice::<Value>(&bad.stderr).unwrap()["error"].is_string());
+            assert!(!f.0.join(&restored).exists());
+            let source = if profile == "resilient" {
+                assert_eq!(saved["total_bytes"], bytes.len() * 2);
+                format!("{name}.backup")
+            } else {
+                f.put(&name, &bytes);
+                name.clone()
+            };
+            f.json_cli(&["restore", &source, &restored, "--pin", pin]);
+            assert_eq!(f.get(&restored), raw);
+        }
+    }
+}
+#[test]
+fn guided_cli_trust_and_paths() {
+    let f = Fixture::new();
+    let template = pass(f.cli(&["save", "--example-layout"]));
+    assert_eq!(template, include_str!("../docs/layout-example.json"));
+    f.put("layout", template);
+    f.put("kv", [0; 7]);
+    fail(
+        f.cli(&["save", "kv", "file", "--layout", "layout"]),
+        "expects 8",
+    );
+    f.put("kv", [0; 8]);
+    for args in [
+        &["--profile", "bogus"][..],
+        &["--profile", "size", "--profile", "speed"],
+        &["--backup", "dest"],
+        &["--compat", "future"],
+        &["--profile", "resilient", "--backup", "file"],
+    ] {
+        let bad = f.cli(&[&["save", "kv", "file", "--layout", "layout"], args].concat());
+        assert!(!bad.status.success() && !f.0.join("file").exists());
+    }
+    let r = f.json_cli(&[
+        "save", "kv", "file", "--layout", "layout", "--compat", "0.8",
+    ]);
+    assert_eq!(r["format"], "PB01");
+    fail(f.cli(&["verify", "file"]), "--pin");
+    assert!(
+        !f.cli(&["restore", "file", "bad", "--pin", &"f".repeat(64)])
+            .status
+            .success()
+    );
+    assert!(!f.0.join("bad").exists());
+    let bad = f.cli(&[
+        "save",
+        "kv",
+        "absent/file",
+        "--layout",
+        "layout",
+        "--profile",
+        "resilient",
+        "--backup",
+        "spare",
+        "--json",
+    ]);
+    assert!(!bad.status.success());
+    let receipt: Value = serde_json::from_slice(&bad.stderr).unwrap();
+    assert_eq!(receipt["backup"], "spare");
+    f.json_cli(&["verify", "spare", "--pin", receipt["pin"].as_str().unwrap()]);
+    assert_eq!(f.get("file"), f.get("spare"));
+}
+
+#[test]
+fn guided_cli_existing_formats() {
+    let f = Fixture::new();
+    let a = random_bytes(123, 4096);
+    let b = random_bytes(42, 4096);
+    let span = span("k", 4096, "bf16");
+    let first = f.pack(&a, std::slice::from_ref(&span), "one");
+    let second = f.pack(&b, &[span], "two");
+    let index = pass(f.run(&[
+        "archive", "pack", "history", "id.json", "first", "one", &first, "src", "second", "two",
+        &second, "src",
+    ]));
+    let pin = index.trim();
+    fail(
+        f.cli(&["restore", "history", "unknown", "--pin", pin]),
+        "--member",
+    );
+    f.json_cli(&[
+        "restore", "history", "snapshot", "--pin", pin, "--member", "second",
+    ]);
+    assert_eq!(f.get("snapshot"), b);
+    f.json_cli(&["verify", "history", "--pin", pin]);
+    f.put("a", &a);
+    let group = pass(f.run(&[
+        "portable",
+        "collective",
+        "pack",
+        "layout.json",
+        "group",
+        "a",
+        "input",
+    ]));
+    fail(
+        f.cli(&["restore", "group", "unknown", "--pin", group.trim()]),
+        "--member",
+    );
+    f.json_cli(&[
+        "restore",
+        "group",
+        "selected",
+        "--pin",
+        group.trim(),
+        "--member",
+        "1",
+    ]);
+    assert_eq!(f.get("selected"), b);
+    let progressive = pass(f.run(&["portable", "progressive", "encode", "bf16", "a", "planes"]));
+    f.json_cli(&["restore", "planes", "full", "--pin", progressive.trim()]);
+    assert_eq!(f.get("full"), a);
+    pass(f.run(&[
+        "native",
+        "encode",
+        "bf16",
+        "a",
+        "block",
+        "--indexed-sub-blocks",
+    ]));
+    f.json_cli(&[
+        "restore",
+        "block",
+        "result",
+        "--pin",
+        &hash(&f.get("block")),
+    ]);
+    assert_eq!(f.get("result"), a);
+}

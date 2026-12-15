@@ -99,3 +99,7 @@ Before crates.io publication, any API or CLI rename must include:
 - a compatibility note in this file;
 - regenerated package checks;
 - a decision on whether the freeze acceptance must be renewed.
+
+## 0.9.0 guided CLI
+
+The short tensor commands use the exact encoder and refuse existing destinations. Older encode and decode invocations keep their publication behavior. Checkpoint shortcuts accept standalone files and explicit trusted pins. Existing manifest, portable and archive commands remain available. No wire format changed. Use --compat 0.8 for PB01 interoperation. Help and version queries now succeed on stdout. The [first-use guide](START_HERE.md) documents profiles and JSON output.
