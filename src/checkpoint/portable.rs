@@ -313,7 +313,7 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
     read_bounded(Path::new(path), MAX_FILE)
 }
 
-const HELP: &str =
+pub(crate) const HELP: &str =
     "qatq checkpoint portable living --help
 qatq checkpoint portable collective --help
 qatq checkpoint portable pack <layout.json> <raw> <out> [--base <bundle> <sha256>]
@@ -424,3 +424,6 @@ fn header<'a>(
     }
     Ok((layout_bytes, count, bytes))
 }
+
+#[doc(hidden)]
+pub mod guided;

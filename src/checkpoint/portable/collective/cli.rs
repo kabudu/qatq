@@ -2,7 +2,7 @@ use super::super::{MAX_RAW, publish, read_bounded};
 use super::*;
 use std::path::Path;
 
-const HELP: &str = "qatq checkpoint portable collective
+pub(crate) const HELP: &str = "qatq checkpoint portable collective
   pack <layout> <out> [--train <sample>] <raw> ...
   inspect <file> <pin>
   restore <file> <pin> <member> <out>

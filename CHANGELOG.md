@@ -6,6 +6,8 @@ All notable changes to QATQ are recorded here.
 
 ### Added
 
+- [Get started](docs/START_HERE.md) with short tensor and checkpoint commands, four save profiles, measured recommendations, contextual help, shell completions and machine-readable receipts. Older command forms and wire formats remain available.
+
 - Export a verified generation into a single LP01 file, restore ordered layers with bounded workers or choose the smaller of LP01 and standalone PB01 for a dense llama cache. See [single-file checkpoints](docs/CHECKPOINT_V0_9.md#single-file-checkpoints).
 
 - Add an opt-in LG01 store for exact incremental and branched KV generations, head and layer transforms, bounded progressive restoration, reversible geometry predictors and automatic codec selection. See the [usage guide](docs/CHECKPOINT_V0_9.md#living-checkpoints).

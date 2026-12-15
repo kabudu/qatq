@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "identity": {
+    "model_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "runtime": "demo",
+    "position_semantics": "absolute",
+    "kv_layout": "row"
+  },
+  "spans": [
+    {"name":"kv","first_token":0,"token_count":2,"len":8,"dtype":"f16"}
+  ]
+}

@@ -364,3 +364,12 @@ impl Sealed {
         })
     }
 }
+
+impl Sealed {
+    pub(in crate::checkpoint::portable) fn verify_all(&self) -> Fallible<()> {
+        for i in 0..self.streams.len() {
+            self.read_stream(i)?;
+        }
+        Ok(())
+    }
+}

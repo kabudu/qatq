@@ -26,7 +26,7 @@ const BASE_CANDIDATES: usize = 4;
 // Includes the comma, field name and largest allowed decimal object index.
 const BASE_INDEX_OVERHEAD: usize = 13;
 
-const HELP: &str = "\
+pub(crate) const HELP: &str = "\
 qatq checkpoint archive pack <archive> <identity.json> <name> <manifest.json> <manifest-sha256> <store> [...] [--independent]
 qatq checkpoint archive index <archive> <index-sha256> <range-index> [--parity-bytes <limit>] [--parity-layout <locality|spread>]
 qatq checkpoint archive recovery-report <archive> <range-index> <root-sha256> <name> <gap-bytes> [<first-block> <end-block> | <tensor> <first-token> <end-token>]

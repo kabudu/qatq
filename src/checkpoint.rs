@@ -1006,3 +1006,40 @@ fn write_staged(
     let _ = fs::remove_file(&temp);
     result
 }
+
+/// Contextual command help, drawn from the legacy usage strings.
+#[doc(hidden)]
+pub fn command_help(words: &[&str]) -> Option<String> {
+    let (prefix, usage, rest) = match words {
+        ["portable", "living", rest @ ..] => (
+            "qatq checkpoint portable living",
+            portable::living::cli::HELP,
+            rest,
+        ),
+        ["portable", "collective", rest @ ..] => (
+            "qatq checkpoint portable collective",
+            portable::collective::cli::HELP,
+            rest,
+        ),
+        ["archive", rest @ ..] => ("qatq checkpoint archive", archive::HELP, rest),
+        ["portable", rest @ ..] => ("qatq checkpoint portable", portable::HELP, rest),
+        rest => ("qatq checkpoint", HELP, rest),
+    };
+    if rest.is_empty() {
+        return Some(usage.to_owned());
+    }
+    let needle = format!("{} ", rest.join(" "));
+    let mut result = Vec::new();
+    for line in usage.lines() {
+        let Some(command) = line
+            .strip_prefix("  ")
+            .or_else(|| line.strip_prefix(prefix).and_then(|s| s.strip_prefix(' ')))
+        else {
+            continue;
+        };
+        if command.starts_with(&needle) {
+            result.push(format!("{prefix} {command}"))
+        }
+    }
+    (!result.is_empty()).then(|| result.join("\n"))
+}

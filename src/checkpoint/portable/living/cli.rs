@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::atomic::AtomicBool;
-const HELP: &str = "qatq checkpoint portable living
+pub(crate) const HELP: &str = "qatq checkpoint portable living
   create <store>
   append <store> <pin|new> <geometry.json> <tile-rows> <fast|auto> <tails.raw>
   replace <store> <pin> <stream-index> <first-token> <rows.raw>

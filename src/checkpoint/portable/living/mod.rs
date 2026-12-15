@@ -414,7 +414,7 @@ mod transform;
 pub use transform::{Mode, Transform};
 mod progressive;
 pub use progressive::Layer;
-mod cli;
+pub(crate) mod cli;
 pub(super) fn run(args: &[&str]) -> Fallible<()> {
     cli::run(args)
 }

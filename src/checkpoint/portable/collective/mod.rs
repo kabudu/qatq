@@ -358,7 +358,7 @@ pub use batch::Batch;
 mod delta;
 pub use delta::Delta;
 
-mod cli;
+pub(crate) mod cli;
 pub(super) use cli::run;
 
 /// Counts from the authenticated index. No payload verification is implied.
