@@ -2613,6 +2613,20 @@ fn living_cli() {
     let id = run(&["append", "store", "new", "g", "3", "auto", "data"]);
     run(&["pipeline", "store", &id, "2", "decoded"]);
     assert_eq!(f.get("decoded"), data);
+    let sealed = run(&["seal", "store", &id, "cache.lp"]);
+    let pin = sealed.strip_prefix("LP01 ").unwrap();
+    run(&["unseal", "cache.lp", pin, "exact"]);
+    assert_eq!(f.get("exact"), data);
+    let mut damaged = f.get("cache.lp");
+    *damaged.last_mut().unwrap() ^= 1;
+    f.put("damaged", damaged);
+    fail(cmd(&["unseal", "damaged", pin, "partial"]), "hash mismatch");
+    assert!(!f.0.join("partial").exists());
+    fail(
+        cmd(&["seal-adaptive-llama", "store", &id, "unsupported"]),
+        "dense llama",
+    );
+    assert!(!f.0.join("unsupported").exists());
     // A second process must not mutate the store during a read session.
     let held = qatq::checkpoint::portable::living::Store::open(&f.0.join("store")).unwrap();
     fail(cmd(&["forget", "store", &id]), "checkpoint store is locked");

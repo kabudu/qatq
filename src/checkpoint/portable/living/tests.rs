@@ -130,6 +130,14 @@ fn planned() {
         .append_with(None, &g, &tails, 1024, Some(Policy::default()))
         .unwrap();
     assert_eq!(q.plan.counts[5], 2);
+    let file = d.0.join("independent.lp");
+    let pin = s.snapshot(&q.pin).unwrap().seal(&file).unwrap();
+    let sealed = Sealed::open(&file, &pin).unwrap();
+    for (i, expected) in tails.iter().enumerate() {
+        let mut out = vec![42; expected.len()];
+        sealed.restore_into(i, &mut out).unwrap();
+        assert_eq!(&out, expected);
+    }
     let patched = s.snapshot(&q.pin).unwrap().replace(0, 1, &[99; 8]).unwrap();
     let snap = s.snapshot(&patched.pin).unwrap();
     let mut bytes = vec![0; 8192];
@@ -398,6 +406,32 @@ fn layer_budget_includes_keys_and_values() {
         assert!(result.is_err());
         assert_eq!(entered, count == 21);
     }
+    for count in [32, 33] {
+        for stream in &mut m.streams {
+            stream.resize(count, stream[0].clone());
+        }
+        m.tokens = count * 1024;
+        let pin = s.commit(m.clone(), Commit::default()).unwrap().pin;
+        let file = d.0.join(format!("budget{count}"));
+        if count == 33 {
+            assert!(
+                s.snapshot(&pin)
+                    .unwrap()
+                    .seal_adaptive_llama(&file)
+                    .is_err()
+            );
+            assert!(!file.exists());
+        }
+        let key = s.snapshot(&pin).unwrap().seal(&file).unwrap();
+        let a = Sealed::open(&file, &key).unwrap();
+        let mut entered = false;
+        let result = a.with_workers(1, 0, &AtomicBool::new(false), |_| {
+            entered = true;
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(entered, count == 32);
+    }
 }
 
 #[test]
@@ -422,4 +456,175 @@ fn live_set_limit_never_partially_sweeps() {
         .restore_into(2, &mut out)
         .unwrap();
     assert_eq!(out, data);
+}
+
+#[test]
+fn sealed_records_are_independently_verified() {
+    let d = Temp::new();
+    let s = d.store("source");
+    let g = shape();
+    let input = (0..239).map(|n| n as u8).chain([255]).collect::<Vec<_>>();
+    let p = s.append(None, &g, &[input.as_slice(); 4], 7).unwrap();
+    let snap = s.snapshot(&p.pin).unwrap();
+    let file = d.0.join("sealed");
+    let pin = snap.seal(&file).unwrap();
+    assert!(snap.seal(&file).is_err());
+    assert!(Sealed::open(&file, &p.pin).is_err());
+    let original = fs::read(&file).unwrap();
+    let mut out = vec![0; input.len()];
+    {
+        let a = Sealed::open(&file, &pin).unwrap();
+        assert_eq!(a.geometry(), &g);
+        assert_eq!(a.tokens(), 30);
+        assert!(a.restore_into(4, &mut out).is_err());
+        for i in 0..4 {
+            a.restore_into(i, &mut out).unwrap();
+            assert_eq!(out, input);
+        }
+    }
+    let pos = 16 + serde_json::to_vec(&g).unwrap().len();
+    let end = pos + 4 * 5 * 72;
+    for n in [0, 15, pos, end - 1, original.len() - 1] {
+        fs::write(&file, &original[..n]).unwrap();
+        assert!(Sealed::open(&file, &pin).is_err());
+    }
+    for off in [8, 12, pos, pos + 4, pos + 5 * 72] {
+        let mut x = original.clone();
+        x[off..off + 4].fill(255);
+        fs::write(&file, &x).unwrap();
+        assert!(Sealed::open(&file, &digest(&x[..end])).is_err());
+    }
+    for off in [end - 1, end - 33, original.len() - 1] {
+        let mut x = original.clone();
+        x[off] ^= 1;
+        fs::write(&file, &x).unwrap();
+        let a = Sealed::open(&file, &digest(&x[..end])).unwrap();
+        out.fill(42);
+        assert!(a.restore_into(3, &mut out).is_err());
+        assert_eq!(out, vec![42; input.len()]);
+    }
+}
+
+#[test]
+fn adaptive_compares_complete_files() {
+    let d = Temp::new();
+    let s = d.store("source");
+    let mut g = shape();
+    let bytes = vec![0; 32768];
+    let inputs = [bytes.as_slice(); 4];
+    let p = s.append(None, &g, &inputs, 4096).unwrap();
+    assert!(
+        s.snapshot(&p.pin)
+            .unwrap()
+            .seal_adaptive_llama(&d.0.join("invalid"))
+            .is_err()
+    );
+    g.layers = vec![0, 1];
+    g.heads = vec![0, 1];
+    for (rows, pb) in [(4096, false), (32, true)] {
+        let p = s.append(None, &g, &inputs, rows).unwrap();
+        let file = d.0.join(format!("out{rows}"));
+        let selected = s
+            .snapshot(&p.pin)
+            .unwrap()
+            .seal_adaptive_llama(&file)
+            .unwrap();
+        assert_eq!(selected.is_portable(), pb, "{selected:?}");
+        let data = fs::read(&file).unwrap();
+        assert_eq!(
+            data.len() as u64,
+            selected.sealed_bytes.min(selected.portable_bytes)
+        );
+        if pb {
+            let raw = super::super::Bundle::open(&data, &selected.pin, None)
+                .unwrap()
+                .restore()
+                .unwrap();
+            assert_eq!(raw, inputs.concat());
+        } else {
+            let a = Sealed::open(&file, &selected.pin).unwrap();
+            let mut out = vec![42; 32768];
+            for i in 0..4 {
+                a.restore_into(i, &mut out).unwrap();
+                assert_eq!(out, bytes);
+            }
+        }
+    }
+}
+
+#[test]
+fn sealed_pipeline_and_atomic_publication() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let d = Temp::new();
+    let file = d.0.join("packed");
+    let out = d.0.join("decoded");
+    let s = d.store("source");
+    let mut g = shape();
+    g.layers = (0..20).rev().collect();
+    let input = (0..40).map(|i| vec![i; 1024]).collect::<Vec<_>>();
+    let streams = input.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    let p = s.append(None, &g, &streams, 37).unwrap();
+    let pin = s.snapshot(&p.pin).unwrap().seal(&file).unwrap();
+    let cancel = AtomicBool::new(false);
+    {
+        let mut a = Sealed::open(&file, &pin).unwrap();
+        a.before_read = Some(|i| {
+            if matches!(i, 0 | 9 | 22) {
+                std::thread::sleep(std::time::Duration::from_millis(3));
+            }
+        });
+        a.restore_file(&out).unwrap();
+        assert_eq!(fs::read(&out).unwrap(), streams.concat());
+        assert!(a.restore_file(&out).is_err());
+        fs::remove_file(&out).unwrap();
+        for (jobs, ahead) in [(1, 0), (2, 1), (4, 1), (8, 8)] {
+            a.with_workers(jobs, ahead, &cancel, |it| {
+                for (i, layer) in it.enumerate() {
+                    let layer = layer?;
+                    assert_eq!(layer.id, g.layers[i]);
+                    assert_eq!(layer.k, input[2 * i]);
+                    assert_eq!(layer.v, input[2 * i + 1]);
+                    if i == 1 {
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert!(a.with_workers(1, 0, &cancel, |_| Ok(())).is_err());
+        assert!(a.with_workers(0, 0, &cancel, |_| Ok(())).is_err());
+        assert!(a.with_workers(1, 9, &cancel, |_| Ok(())).is_err());
+        assert!(
+            a.with_workers(4, 1, &cancel, |it| {
+                it.next().unwrap()?;
+                cancel.store(true, Ordering::Release);
+                assert!(it.next().unwrap().is_err());
+                Ok(())
+            })
+            .is_err()
+        );
+        cancel.store(false, Ordering::Release);
+        #[cfg(panic = "unwind")]
+        assert!(
+            std::panic::catch_unwind(|| a.with_workers::<()>(4, 1, &cancel, |it| {
+                it.next().unwrap()?;
+                panic!("consumer stopped")
+            }))
+            .is_err()
+        );
+    }
+    let mut data = fs::read(&file).unwrap();
+    *data.last_mut().unwrap() ^= 1;
+    fs::write(&file, data).unwrap();
+    let a = Sealed::open(&file, &pin).unwrap();
+    assert!(a.restore_file(&out).is_err());
+    assert!(!out.exists());
+    assert!(
+        a.with_workers(4, 1, &cancel, |it| {
+            assert_eq!(it.take_while(Result::is_ok).count(), 19);
+            Ok(())
+        })
+        .is_err()
+    );
 }

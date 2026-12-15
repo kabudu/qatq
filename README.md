@@ -38,7 +38,7 @@ or translate observed KV distortion into mathematical separation automatically.
 Run `qatq checkpoint portable living --help` for variable-length checkpoint
 histories. Append or replace token rows, fork a prefix, compact or reorder
 layers and heads, and consume verified layers during inference. Automatic
-encoding is optional. See the [worked example](docs/CHECKPOINT_V0_9.md#living-checkpoints)
+encoding is optional. [Seal a generation](docs/CHECKPOINT_V0_9.md#single-file-checkpoints) for single-file restores or compare the full encoded size with standalone PB01. See the [worked example](docs/CHECKPOINT_V0_9.md#living-checkpoints)
 and [measured tradeoffs](validation/checkpoint-v0.9.0/living/README.md).
 
 Restore several related f16 or bf16 snapshots together. The new opt-in

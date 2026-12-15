@@ -131,3 +131,9 @@ pub(super) fn decode(
         _ => Err("invalid tile codec".into()),
     }
 }
+
+pub(super) fn dense(raw: &[u8], g: &Geometry) -> Fallible<Vec<u8>> {
+    let mut data = vec![1];
+    data.extend(zstd_compress(&shuffle(raw, 1, g, false), 6).map_err(err)?);
+    Ok(data)
+}

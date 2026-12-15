@@ -10,7 +10,7 @@
 - [x] M5 Aligned verified region access and CLI
 - [x] M6 Paired benchmarks, hardening, docs and review
 
-See the [additional six milestones](../validation/checkpoint-v0.9.0/living/README.md) and the [living store](#living-checkpoints). Each milestone includes Antigravity Neon review. Migration, scheduling, remote trust and placement stay in PermeantOS.
+See the [single-file checklist and benchmark](../validation/checkpoint-v0.9.0/living/sealed/README.md), [additional six milestones](../validation/checkpoint-v0.9.0/living/README.md) and the [living store](#living-checkpoints). Each milestone includes Antigravity Neon review. Migration, scheduling, remote trust and placement stay in PermeantOS.
 
 ## Living checkpoints
 
@@ -83,6 +83,33 @@ fn consume(snapshot: &Snapshot<'_>, cancel: &AtomicBool) -> Result<(), String> {
 Each of 1–8 decoder workers has a bounded queue of 0–8 complete layers. The pipeline limits queued and in-flight raw layer bytes plus one consumer layer to 128 MiB. Worker scratch buffers, metadata and any outputs retained by the consumer are additional. Layers arrive in manifest order. Cancellation is cooperative between tiles. Exit the callback to unblock pending sends. A later failure cannot undo earlier callback actions. Keep the inference context private and discard it on any error. Publish tokens only after success. The [cold and warm validation](../validation/checkpoint-v0.9.0/living/validation/README.md) uses a test adapter for a pinned CPU configuration. Migration, scheduling, remote trust and runtime integration remain outside the codec.
 
 See the [living benchmark report](../validation/checkpoint-v0.9.0/living/README.md) for controls, limitations and reproduction.
+
+### Single-file checkpoints
+
+Keep mutable generations in LG01. Use `seal` to copy a verified generation into one independent LP01 file for repeated restores. Keep the printed format and pin in trusted metadata. From the example above, with the original generation still available, run
+
+```sh
+receipt=$(q seal history "$a" cache.lp)
+q unseal cache.lp "${receipt#LP01 }" restored.kv
+cmp kv.raw restored.kv
+```
+
+For a dense llama cache with zero-based consecutive layers and heads, absolute positions, row layout and the model SHA-256 as identity, `seal-adaptive-llama` can spend more time encoding to limit file size. It compares the complete LP01 candidate, including optional level-6 split compression per tile, with an actual standalone PB01. PB01 wins ties. This mode needs up to 64 MiB of total raw KV plus encoding workspace and candidate storage. Retain expected geometry separately. PB01 spans are named kv0, kv1 and so on in K,V order. A PB01 win gives up progressive LP01 access and may increase latency. Prefer plain LP01 for frequent resumes. In the M4 CPU test, adaptive SmolLM2 saved 0.60% versus plain LP01 at 3.57× the warm and 3.24× the cold median latency. Adaptive Qwen and Phi cold p95 measured 41 and 193 ms versus 28 and 110 ms for plain LP01. Use adaptive only when the file size ceiling matters more.
+
+```sh
+receipt=$(q seal-adaptive-llama history "$llama_pin" selected.kv)
+case "$receipt" in
+  "LP01 "*) q unseal selected.kv "${receipt#LP01 }" exact.raw ;;
+  "PB01 "*) qatq checkpoint portable restore selected.kv "${receipt#PB01 }" exact.raw ;;
+  *) exit 1 ;;
+esac
+```
+
+Rust callers use `Snapshot::seal` or `Snapshot::seal_adaptive_llama`. Check `Selection::is_portable()` to select `Bundle::open` with a whole-file pin or `Sealed::open` with an index pin. Compare geometry and tokens against trusted expectations before use. `Sealed::restore_into` stages one stream and `restore_file` publishes only a complete new file. Both accept streams up to 64 MiB each. Use `Sealed::with_workers(jobs, ahead, &cancel, consume)` to overlap reads with inference. Keep all effects private until it returns success. A callback must drain all layers. Cancellation is cooperative and joins wait for filesystem operations.
+
+Workers pull independent streams and deliver pairs in order. Unix uses positional reads. Other platforms serialize the file cursor. The decoded window is the smaller of the stream count and max(2, jobs × (ahead + 1)). The window plus one pair must fit in 128 MiB. Larger pairs can use `restore_file`. Encoded buffers, decoder scratch, index and caller-retained layers are additional. Use 1 to 8 workers and 0 to 8 lookahead. See the [three-model measurements](../validation/checkpoint-v0.9.0/living/sealed/README.md).
+
+LP01 begins with QATQLP01, two little-endian u32 values for geometry byte length and total tile count, then geometry JSON and stream-major records. Each record has u32 rows, u32 encoded length and two binary SHA-256 digests covering encoded and raw bytes respectively. The trusted SHA-256 covers that entire index. The payload follows in record order with no gaps. Layer predictors are materialized on export. Limits are 16 KiB of geometry, 262,144 records and 1 MiB raw per tile. Opening validates the index and length. Reading verifies payloads on demand. Use the same private filesystem and trust assumptions as LG01.
 
 ## When to use a collection
 

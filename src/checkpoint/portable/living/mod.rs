@@ -418,3 +418,7 @@ mod cli;
 pub(super) fn run(args: &[&str]) -> Fallible<()> {
     cli::run(args)
 }
+mod sealed;
+pub use sealed::Sealed;
+mod adaptive;
+pub use adaptive::Selection;

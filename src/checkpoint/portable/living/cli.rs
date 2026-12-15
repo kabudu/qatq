@@ -9,6 +9,9 @@ const HELP: &str = "qatq checkpoint portable living
   restore <store> <pin> <new-output>
   pipeline <store> <pin> <jobs> <new-output>
   prefix <store> <pin> <tokens>
+  seal <store> <pin> <new-file>
+  seal-adaptive-llama <store> <pin> <new-file>
+  unseal <file> <LP01-pin> <new-output>
   export <store> <pin> <new-store>
   transform <store> <pin> <tile-rows> <reuse|fast|auto> <layers|all> <heads|all>
   forget <store> <pin>
@@ -42,6 +45,9 @@ pub(super) fn run(args: &[&str]) -> Fallible<()> {
     if op == "create" && rest.is_empty() {
         Store::create(Path::new(dir))?;
         return Ok(());
+    }
+    if let ("unseal", [pin, out]) = (op, rest) {
+        return Sealed::open(Path::new(dir), pin)?.restore_file(Path::new(out));
     }
     let mut store = Store::open(Path::new(dir))?;
     let commit = match (op, rest) {
@@ -77,6 +83,20 @@ pub(super) fn run(args: &[&str]) -> Fallible<()> {
             let s = store.snapshot(pin)?;
             let g = s.geometry();
             match (op, args) {
+                ("seal", [out]) => {
+                    println!("LP01 {}", s.seal(Path::new(out))?);
+                    return Ok(());
+                }
+                ("seal-adaptive-llama", [out]) => {
+                    let selection = s.seal_adaptive_llama(Path::new(out))?;
+                    let format = if selection.is_portable() {
+                        "PB01"
+                    } else {
+                        "LP01"
+                    };
+                    println!("{format} {}", selection.pin);
+                    return Ok(());
+                }
                 ("replace", [stream, first, path]) => s.replace(
                     num(stream)?,
                     num(first)?,
