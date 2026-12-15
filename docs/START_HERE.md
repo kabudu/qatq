@@ -8,7 +8,7 @@ Use **compress** for a single tensor. Use **save** for a checkpoint with a model
 
 ### Install
 
-The short commands below require the **0.9.0 development branch**. From this checkout with Rust 1.96 or later, run `cargo install --locked --path . --bin qatq`, then `qatq --version`. For the published v0.8.0 CLI use the [release installer](../README.md#install) and the stable commands below. Run examples in a fresh private directory using a POSIX shell and Python 3. A successful `cmp` prints nothing. Use a fresh directory each time. New commands never replace existing output files.
+[Install QATQ v0.9.0](../README.md#install) and run `qatq --version`. Alternatively, with Rust 1.96 or later, run `cargo install qatq --version 0.9.0 --locked --bin qatq`. The longer v0.8.0 commands below still work. Run examples in a fresh private directory using a POSIX shell and Python 3. A successful `cmp` prints nothing. Use a fresh directory each time. New commands never replace existing output files.
 
 ### Your first tensor
 

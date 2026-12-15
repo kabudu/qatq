@@ -4,6 +4,8 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-15
+
 ### Added
 
 - [Get started](docs/START_HERE.md) with short tensor and checkpoint commands, four save profiles, measured recommendations, contextual help, shell completions and machine-readable receipts. Older command forms and wire formats remain available.
@@ -14,6 +16,10 @@ All notable changes to QATQ are recorded here.
 
 - Introduce opt-in CL01 collections for matching f16 and bf16 exports. Share verified blocks within a batch, select predictive XOR per tile, and optionally embed a trained channel profile.
 - Add aligned borrowed reads, independent per-member status, caller-owned restore destinations and XD01 diff, invert, compose, rebase and apply. See the [0.9.0 guide](docs/CHECKPOINT_V0_9.md). Existing formats and defaults remain available.
+
+### Maintenance
+
+- Update locked libc, SHA-256, Zstd and LZ4 dependencies and refresh the Rust toolchain action used for fuzzing.
 
 ## 0.8.0 - 2026-12-13
 

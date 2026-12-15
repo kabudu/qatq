@@ -12,7 +12,7 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-c78a55?style=flat-square"></a>
   <img alt="Rust edition 2024" src="https://img.shields.io/badge/rust%20edition-2024-547182?style=flat-square">
   <img alt="MSRV 1.96" src="https://img.shields.io/badge/MSRV-1.96-8a8f90?style=flat-square">
-  <img alt="QATQ release 0.8.0" src="https://img.shields.io/badge/release-0.8.0-2a4e66?style=flat-square">
+  <img alt="QATQ release 0.9.0" src="https://img.shields.io/badge/release-0.9.0-2a4e66?style=flat-square">
 </p>
 
 # QATQ
@@ -39,22 +39,22 @@ or translate observed KV distortion into mathematical separation automatically.
 
 For one tensor, use the exact compression example below. For a KV checkpoint,
 [save, verify and restore a small sample](docs/START_HERE.md#your-first-checkpoint).
-The published installer provides v0.8.0. Short commands such as `qatq save`
-require the 0.9.0 development build.
+Use `qatq --version` to check your installation. For older portable readers,
+add `--compat 0.8` to `qatq save`.
 
 ## Install
 
-Install all production CLIs from the v0.8.0 GitHub release:
+Install all production CLIs from the v0.9.0 GitHub release:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/kabudu/qatq/releases/download/v0.8.0/qatq-installer.sh | sh
+  https://github.com/kabudu/qatq/releases/download/v0.9.0/qatq-installer.sh | sh
 ```
 
 On Windows:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/kabudu/qatq/releases/download/v0.8.0/qatq-installer.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/kabudu/qatq/releases/download/v0.9.0/qatq-installer.ps1 | iex"
 ```
 
 Or build the codec from source:
@@ -101,7 +101,7 @@ For runtime capture integration, see
 [`docs/LLAMA_CPP_KV_CAPTURE.md`](docs/LLAMA_CPP_KV_CAPTURE.md). For the wire and
 strategy design, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-## Living and collective checkpoints in 0.9.0 (development)
+## Living and collective checkpoints in 0.9.0
 
 Run `qatq checkpoint portable living --help` for variable-length checkpoint
 histories. Append or replace token rows, fork a prefix, compact or reorder
@@ -115,7 +115,7 @@ XOR residuals, and supports aligned range access. An optional model profile
 trades CPU for space. Compose and rebase compatible deltas without rebuilding
 intermediate snapshots.
 
-Build this branch and run `qatq checkpoint portable collective --help`.
+Run `qatq checkpoint portable collective --help`.
 See the [CLI and Rust guide](docs/CHECKPOINT_V0_9.md) for examples,
 trust boundaries, compatibility and [paired measurements](validation/checkpoint-v0.9.0/README.md).
 
