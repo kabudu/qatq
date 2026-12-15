@@ -147,7 +147,10 @@ impl Store {
     pub fn open(path: &Path) -> Fallible<Self> {
         let path = path.canonicalize().map_err(err)?;
         let file = crate::checkpoint::open_regular(&path.join("QATQLG01")).map_err(err)?;
-        file.try_lock().map_err(|e| e.to_string())?;
+        file.try_lock().map_err(|e| match e {
+            std::fs::TryLockError::WouldBlock => "checkpoint store is locked".to_string(),
+            std::fs::TryLockError::Error(err) => format!("checkpoint lock failed: {err}"),
+        })?;
         Ok(Self {
             path,
             _lock: file,

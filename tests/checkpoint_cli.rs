@@ -2613,6 +2613,18 @@ fn living_cli() {
     let id = run(&["append", "store", "new", "g", "3", "auto", "data"]);
     run(&["pipeline", "store", &id, "2", "decoded"]);
     assert_eq!(f.get("decoded"), data);
+    // A second process must not mutate the store during a read session.
+    let held = qatq::checkpoint::portable::living::Store::open(&f.0.join("store")).unwrap();
+    fail(cmd(&["forget", "store", &id]), "checkpoint store is locked");
+    drop(held);
+    f.put("rows", [170u8; 8]);
+    // Stream index 2, rows 2 and 3, crossing a three-row tile boundary.
+    let changed = run(&["replace", "store", &id, "2", "2", "rows"]);
+    run(&["restore", "store", &changed, "changed"]);
+    let mut expected = data.clone();
+    expected[72..80].fill(170);
+    assert_eq!(f.get("changed"), expected);
+    run(&["verify", "store", &id]);
     let p = run(&["prefix", "store", &id, "4"]);
     let b = run(&["append", "store", &p, "g", "2", "fast", "data"]);
     let compact = run(&["transform", "store", &b, "6", "reuse", "all", "all"]);

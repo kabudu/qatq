@@ -61,6 +61,9 @@ impl Store {
     }
     /// Sweep unreferenced objects only after reading every surviving manifest.
     pub fn collect(&mut self) -> Fallible<usize> {
+        self.collect_bounded(RECORDS * 4)
+    }
+    pub(super) fn collect_bounded(&mut self, max_live: usize) -> Fallible<usize> {
         self.barrier()?;
         let mut live = HashSet::new();
         for e in fs::read_dir(&self.path).map_err(err)? {
@@ -79,7 +82,7 @@ impl Store {
                     .chain(m.pages.into_iter().flatten())
                 {
                     live.insert(id);
-                    if live.len() > RECORDS * 4 {
+                    if live.len() > max_live {
                         return Err("collection requires smaller store".into());
                     }
                 }

@@ -366,3 +366,60 @@ fn concurrent_commit_and_cancel() {
     }
     assert!(snap.with_workers(9, 0, &cancel, |_| Ok(())).is_err());
 }
+
+#[test]
+fn layer_budget_includes_keys_and_values() {
+    use std::sync::atomic::AtomicBool;
+    let d = Temp::new();
+    let s = d.store("budget");
+    let g = Geometry {
+        layers: vec![0],
+        heads: vec![0],
+        width: 512,
+        ..shape()
+    };
+    // With two zero-depth workers, count two producers and one consumer.
+    // Only test preflight. The callback deliberately declines every layer.
+    let raw = vec![0u8; TILE];
+    let first = s.append(None, &g, &[&raw, &raw], 1024).unwrap();
+    let mut m = s.snapshot(&first.pin).unwrap().m;
+    for count in [21, 22] {
+        for stream in &mut m.streams {
+            stream.resize(count, stream[0].clone());
+        }
+        m.tokens = count * 1024;
+        let pin = s.commit(m.clone(), Commit::default()).unwrap().pin;
+        let snap = s.snapshot(&pin).unwrap();
+        let mut entered = false;
+        let result = snap.with_workers(2, 0, &AtomicBool::new(false), |_| {
+            entered = true;
+            Err::<(), _>("stop".into())
+        });
+        assert!(result.is_err());
+        assert_eq!(entered, count == 21);
+    }
+}
+
+#[test]
+fn live_set_limit_never_partially_sweeps() {
+    let d = Temp::new();
+    let mut s = d.store("limit");
+    let data = [3; 32 * 8];
+    let live = s.append(None, &shape(), &[data.as_slice(); 4], 1).unwrap();
+    let orphan = s.path.join(format!("b-{}", digest(b"abandoned")));
+    fs::write(&orphan, b"abandoned").unwrap();
+    // One distinct tile and one index page, shared by all four streams.
+    assert_eq!(
+        s.collect_bounded(1).unwrap_err(),
+        "collection requires smaller store"
+    );
+    assert!(orphan.exists());
+    assert_eq!(s.collect_bounded(2).unwrap(), 1);
+    assert!(!orphan.exists());
+    let mut out = [0; 256];
+    s.snapshot(&live.pin)
+        .unwrap()
+        .restore_into(2, &mut out)
+        .unwrap();
+    assert_eq!(out, data);
+}
