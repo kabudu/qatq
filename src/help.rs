@@ -1,6 +1,6 @@
 //! Preserve legacy output for actual operations. Help is a successful read.
 #[cfg(feature = "checkpoint")]
-const COMMANDS: &str = "compress decompress save restore inspect verify recommend checkpoint encode encode-chunked decode fixture completions";
+const COMMANDS: &str = "compress decompress save restore inspect verify recommend analyze optimize equivalent dictionary checkpoint encode encode-chunked decode fixture completions";
 #[cfg(not(feature = "checkpoint"))]
 const COMMANDS: &str = "compress decompress encode encode-chunked decode fixture completions";
 
@@ -39,6 +39,10 @@ One checkpoint
 
 Choose a strategy
   qatq recommend INPUT --layout layout.json
+  qatq analyze LP01 --pin PIN
+  qatq optimize LP01 NEW --pin PIN
+  qatq equivalent --help
+  qatq dictionary --help
   qatq inspect FILE [--pin PIN]
   qatq checkpoint --help     Histories, archives, proofs and range reads"
     );
@@ -200,6 +204,10 @@ pub(super) fn handle(args: &[String]) -> Result<bool, String> {
             return Err("unknown checkpoint topic. Try qatq checkpoint --help".into());
         }
         #[cfg(feature = "checkpoint")]
+        ["analyze" | "optimize" | "equivalent" | "dictionary"] | ["dictionary", "train"] => {
+            qatq::checkpoint::portable::living::planner::HELP
+        }
+        #[cfg(feature = "checkpoint")]
         ["save" | "recommend"] => {
             println!(
                 "qatq {} INPUT{} --layout layout.json [--profile NAME] [--compat 0.8]",
@@ -210,14 +218,14 @@ pub(super) fn handle(args: &[String]) -> Result<bool, String> {
                 "Use a v1 layout with identity and ordered spans of one f16 or bf16 type, up to 64 MiB. Run qatq save --example-layout to print a template for eight sample bytes. Replace all demo fields for real captures. See docs/START_HERE.md.\nProfiles\n balanced (default) prefers PB01 within 5% of minimum size\n speed measures median verified memory restore time\n size minimises complete file bytes\n resilient keeps a second PB01 copy\nUse --compat 0.8 to exclude CL01. Recommend measures without writing files.",
             );
             if topics[0] == "save" {
-                "With resilient, use --backup PATH on another drive. Default OUTPUT.backup. Keep the returned pin separately. With --json read the pin field from stdout.\nqatq save kv.raw cache.qkv --layout layout.json"
+                "For LP01 use --geometry FILE --optimize restore instead of --layout. See qatq optimize --help. With resilient, use --backup PATH on another drive. Default OUTPUT.backup. Keep the returned pin separately. With --json read the pin field from stdout.\nqatq save kv.raw cache.qkv --layout layout.json"
             } else {
                 "qatq recommend kv.raw --layout layout.json --profile speed"
             }
         }
         #[cfg(feature = "checkpoint")]
         ["restore"] => {
-            "qatq restore FILE OUTPUT --pin PIN [--member NAME_OR_NUMBER]\nRestore to a new file. For collections choose a zero-based member number. For archives supply the snapshot name.\nqatq restore cache.qkv kv.raw --pin PIN"
+            "qatq restore FILE OUTPUT --pin PIN [--member NAME_OR_NUMBER]\nFor QD01 add --dictionary FILE. Restore to a new file. For collections choose a zero-based member number. For archives supply the snapshot name.\nqatq restore cache.qkv kv.raw --pin PIN"
         }
         #[cfg(feature = "checkpoint")]
         ["verify"] => {

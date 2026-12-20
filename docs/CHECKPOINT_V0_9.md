@@ -178,3 +178,49 @@ Limit each collection to 1–16 snapshots, 64 MiB per snapshot, 256 MiB combined
 ## Results and limitations
 
 On one M4, restoring four related 4 MiB Phi-4 Mini tensor snapshots from resident buffers took 2.69 ms f16 and 2.60 ms bf16 with plain CL01. The v0.8.0 PB01 baselines took 7.07 and 7.58 ms. Sixteen related snapshots restored 3.26× and 3.53× faster. Plain CL01 saved 3.4–3.6% at four snapshots and 7.7–8.1% at sixteen. These workloads missed the 30–50% storage goal. Repeated identical inputs can grow slightly. Training reduced size further but was slower than PB01 for disjoint prompts. These are local tensor buffer results with four workers, excluding runtime import and disk. Read the [full measurements and replay steps](../validation/checkpoint-v0.9.0/README.md), [prior art](../validation/checkpoint-v0.9.0/AUDIT.md) and [Neon review dispositions](../validation/checkpoint-v0.9.0/REVIEWS.md).
+
+## Restore-aware planning (unreleased v0.9.1)
+
+Use this opt-in workflow for ordered, token-major K,V streams. Ordinary `save --layout` still uses the existing profiles and formats. A portable layout does not describe the head geometry required here. Use your model's actual geometry and keep all pins in separate trusted storage.
+
+For a local demonstration, use a new private directory and run these commands with the development binary on PATH. The sample identity is illustrative. Each token has one four-word head, one K stream and one V stream.
+
+```sh
+printf '{"identity":"%064d","dtype":"F16","layers":[0],"heads":[0],"width":4}\n' 0 >geometry.json
+python3 -c 'open("kv.raw","xb").write(bytes(range(256))*512)'
+qatq save kv.raw base.lp --geometry geometry.json --optimize restore
+```
+
+Copy the JSON receipt's `pin` to `PIN`. Replace `NEXT` with the pin from optimize. Commands planning or comparing files print JSON. Add `--json` for structured errors.
+
+```sh
+qatq analyze base.lp --pin "$PIN"
+qatq optimize base.lp next.lp --pin "$PIN" --max-size-overhead 2%
+qatq equivalent base.lp next.lp --pin "$PIN" --other-pin "$NEXT"
+qatq restore next.lp recovered.raw --pin "$NEXT"
+cmp kv.raw recovered.raw
+```
+
+- Analyze performs a full verified scan without publishing files. It tries the original bytes, raw storage and split Zstd at levels 1 and 6. The smallest tested representation is a per-tile minimum including framing. The default 2% allowance is relative to this minimum. Pass an integer from 0 to 100 with optional percent sign. Use 0% for size.
+- The planner measures five hot decodes per candidate including both hashes. It ranks upgrades by estimated nanoseconds saved per extra byte, then fits them into one shared allowance. This greedy policy gives no global optimality or latency guarantee. Save uses 128 rows or fewer per tile. Optimize preserves boundaries, tries alternatives for each tile and copies winning original payloads intact. It requires no model. It writes a new file, verifies its complete identity before publication and refuses existing outputs.
+- Only analyze runs nine alternating paired replays. Positive `hot_saved_ns_median` favours the proposed encoding. The interval gives the second and eighth ordered differences. This is a local variability indicator that excludes disk, process startup and runtime work. An interval spanning zero warrants measuring on your hardware. Optimizing again may make different choices.
+- The planner and trainer accept up to 64 MiB raw and 4096 records. Candidate buffers, training and verification require additional memory. Full rewrites are expensive. Keep the originals until you have evaluated the new file. Use the same private local filesystem assumptions as LP01.
+- Equivalent checks all payloads, returning failure for different geometry, bytes or invalid pins. The content ID is SHA-256 over ASCII `qatq:ordered-kv:v1` followed by a zero byte, the 64-byte lowercase identity, a dtype byte (1 f16, 2 bf16), layer then head axes (each a u32 count and ordered u32 IDs), u32 width, u64 token count and all K,V bytes in order. Integers are little-endian. Tile boundaries and codecs are excluded. Continue to authenticate each representation with its own trusted pin.
+
+### Experimental shared dictionary
+
+Train on a separate LP01 from the same trusted model, dtype and layout. The trainer samples up to 4096 byte-split chunks of up to 2048 bytes. Use at least 32 chunks of 256 bytes or more. Protect the dictionary like raw KV because it can contain training data. Avoid sharing across trust boundaries. Keep it available for the lifetime of all dependent files.
+
+```sh
+qatq dictionary train training.lp shared.qdict --pin "$TRAIN"
+qatq optimize base.lp compact.qd --pin "$PIN" --dictionary shared.qdict --dictionary-pin "$DICT" --max-size-overhead 0%
+qatq verify compact.qd --pin "$COMPACT" --dictionary shared.qdict
+qatq equivalent base.lp compact.qd --pin "$PIN" --other-pin "$COMPACT" --other-dictionary shared.qdict
+qatq restore compact.qd restored.raw --pin "$COMPACT" --dictionary shared.qdict
+```
+
+Use the training receipt's `dictionary_pin` for DICT and optimize's `pin` for COMPACT. The same dictionary options work on geometry-based save and analyze. Check `dictionary_tiles` and count `dictionary_bytes` separately from the file budget, amortised across actual uses. A requested dictionary always produces a dependent QD01, even if zero tiles win. Prefer LP01 unless the measured savings justify the dependency.
+
+QD01 uses magic `QATQQD01`, LP01 framing with an extra 32-byte SHA-256 of the external dictionary immediately after geometry, and a trusted pin covering the complete extended index. Codec 10 stores one Zstd frame of byte-split words using that dictionary (maximum 8192 bytes). Existing LP01 readers reject this format. QD01 supports restore, verify, inspection and equivalence. Planning and training start from LP01. To make a QD01 independent, restore and save again with the original geometry and no dictionary.
+
+See [measurements and replay](../validation/checkpoint-v0.9.1/README.md).

@@ -34,6 +34,9 @@ impl<'a> Request<'a> {
                     value_for(&mut iter, arg)?
                 }
                 "--backup" if cmd == "save" => value_for(&mut iter, arg)?,
+                "--dictionary" if matches!(cmd, "restore" | "verify" | "inspect") => {
+                    value_for(&mut iter, arg)?
+                }
                 "--member" if cmd == "restore" => value_for(&mut iter, arg)?,
                 _ if arg.starts_with('-') => return Err(format!("unknown option {arg} for {cmd}")),
                 _ => {
@@ -86,6 +89,7 @@ impl<'a> Request<'a> {
             match &magic {
                 b"QATQPB01" => ("PB01", "file"),
                 b"QATQCL01" => ("CL01", "index"),
+                b"QATQQD01" => ("QD01", "index"),
                 b"QATQLP01" => ("LP01", "index"),
                 b"QATQPG01" => ("PG01", "header"),
                 b"QATQARC1" => ("ARC1", "index"),
@@ -107,6 +111,9 @@ impl<'a> Request<'a> {
         let mut report =
             json!({"format":kind,"file_bytes":length,"pin_scope":scope,"verified":false});
         if self.cmd == "inspect" && !self.flag("--pin") {
+            if self.flag("--dictionary") {
+                return Err("supply --pin with --dictionary".into());
+            }
             report["next"] = json!(if kind == "tensor" {
                 "Use qatq decompress INPUT OUTPUT"
             } else {
@@ -128,9 +135,24 @@ impl<'a> Request<'a> {
         }
         let out = self.output.filter(|_| !self.flag("--dry-run"));
         self.note("Verifying checkpoint bytes");
+        if kind != "QD01" && self.flag("--dictionary") {
+            return Err("dictionary requires QD01".into());
+        }
         match kind {
-            "LP01" => {
-                let a = living::Sealed::open(path, pin)?;
+            "LP01" | "QD01" => {
+                let a = if kind == "QD01" {
+                    living::Sealed::open_with_dictionary(
+                        path,
+                        pin,
+                        Path::new(
+                            self.opts
+                                .get("--dictionary")
+                                .ok_or("supply --dictionary FILE")?,
+                        ),
+                    )?
+                } else {
+                    living::Sealed::open(path, pin)?
+                };
                 report["geometry"] = json!(a.geometry());
                 report["tokens"] = json!(a.tokens());
                 if let Some(dst) = out {

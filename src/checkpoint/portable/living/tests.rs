@@ -628,3 +628,42 @@ fn sealed_pipeline_and_atomic_publication() {
         .is_err()
     );
 }
+
+#[test]
+fn canonical_sealed_identity_and_budget() {
+    let d = Temp::new();
+    let s = d.store("s");
+    let mut g = shape();
+    let raw = [0, 128, 1, 127, 255, 255, 0, 0].repeat(20);
+    let seal = |name: &str, rows, g: &Geometry| {
+        let c = s.append(None, g, &[raw.as_slice(); 4], rows).unwrap();
+        let path = d.0.join(name);
+        let pin = s.snapshot(&c.pin).unwrap().seal(&path).unwrap();
+        Sealed::open(&path, &pin).unwrap()
+    };
+    let a = seal("a", 3, &g);
+    let b = seal("b", 10, &g);
+    let id = a.content_id().unwrap();
+    assert_eq!(b.content_id().unwrap(), id);
+    g.dtype = Precision::F16;
+    assert_ne!(seal("c", 3, &g).content_id().unwrap(), id);
+    g.dtype = Precision::Bf16;
+    g.heads.reverse();
+    assert_ne!(seal("d", 3, &g).content_id().unwrap(), id);
+    let path = d.0.join("rewritten");
+    let report = a.optimize(Some(&path), 0).unwrap();
+    assert_eq!(report["content_id"], id);
+    assert_eq!(report["selected_bytes"], report["smallest_tested_bytes"]);
+    assert_eq!(report["selected_bytes"], fs::metadata(&path).unwrap().len());
+    assert!(a.optimize(Some(&path), 2).is_err());
+    assert!(a.optimize(None, 101).is_err());
+    let restored = Sealed::open(&path, report["pin"].as_str().unwrap()).unwrap();
+    assert_eq!(restored.content_id().unwrap(), id);
+    let mut bytes = fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&path, bytes).unwrap();
+    let out = d.0.join("fail");
+    assert!(restored.content_id().is_err());
+    assert!(restored.optimize(Some(&out), 2).is_err());
+    assert!(!out.exists());
+}

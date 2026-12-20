@@ -127,3 +127,5 @@ Generate completions with `qatq completions bash`, `qatq completions zsh` or `qa
 ## Research and engineering
 
 See [architecture](ARCHITECTURE.md), [benchmark evidence](../validation/checkpoint-v0.9.0/living/sealed/README.md), [Capacity Oracle](../README.md#capacity-oracle) and the [CLI validation checklist](../validation/checkpoint-v0.9.0/ux/README.md). Historical implementation notes remain in the versioned guides.
+
+For development builds, see [restore-aware planning and shared dictionaries](CHECKPOINT_V0_9.md#restore-aware-planning-unreleased-v091).

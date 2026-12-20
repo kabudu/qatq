@@ -35,6 +35,8 @@ or translate observed KV distortion into mathematical separation automatically.
 
 ## Start here
 
+Development builds also support [restore-aware LP01 optimisation and exact content comparison](docs/CHECKPOINT_V0_9.md#restore-aware-planning-unreleased-v091).
+
 [Get started](docs/START_HERE.md#get-started) · [How-to guides](docs/START_HERE.md#how-to-guides) · [Choosing a strategy](docs/START_HERE.md#choosing-a-strategy) · [Reference](docs/START_HERE.md#reference) · [Research and engineering](docs/START_HERE.md#research-and-engineering)
 
 For one tensor, use the exact compression example below. For a KV checkpoint,

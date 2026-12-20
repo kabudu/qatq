@@ -4,6 +4,8 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+- Add opt-in [restore-aware planning](docs/CHECKPOINT_V0_9.md#restore-aware-planning-unreleased-v091), verified LP01 rewrites, content equivalence, analysis and experimental dictionary-bound QD01 files.
+
 ## 0.9.0 - 2026-12-15
 
 ### Added

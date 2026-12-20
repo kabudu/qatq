@@ -2941,3 +2941,180 @@ fn guided_cli_existing_formats() {
     ]);
     assert_eq!(f.get("result"), a);
 }
+
+#[test]
+fn planner_dictionary_and_atomic_output() {
+    let f = Fixture::new();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_qatq"))
+            .current_dir(&f.0)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let read = |args: &[&str]| -> Value { serde_json::from_str(&pass(run(args))).unwrap() };
+    f.put(
+        "shape",
+        json!({"identity":"a".repeat(64),"layers":[0],"heads":[0],"dtype":"F16","width":128})
+            .to_string(),
+    );
+    let raw: Vec<u8> = (0..131072u32)
+        .map(|i| (i.wrapping_mul(i | 71) >> 7) as u8)
+        .collect();
+    f.put("raw", &raw);
+    let saved = read(&[
+        "save",
+        "raw",
+        "in",
+        "--geometry",
+        "shape",
+        "--optimize",
+        "restore",
+    ]);
+    let pin = saved["pin"].as_str().unwrap();
+    let report = read(&["analyze", "in", "--pin", pin]);
+    assert_eq!(report["content_id"], saved["content_id"]);
+    assert!(report["hot_saved_ns_interval"].is_array());
+    assert!(report["pin"].is_null());
+    let dict = read(&["dictionary", "train", "in", "dict", "--pin", pin]);
+    let dp = dict["dictionary_pin"].as_str().unwrap();
+    assert_eq!(dp, hash(&f.get("dict")));
+    let r = read(&[
+        "optimize",
+        "in",
+        "out",
+        "--pin",
+        pin,
+        "--max-size-overhead",
+        "0%",
+        "--dictionary",
+        "dict",
+        "--dictionary-pin",
+        dp,
+    ]);
+    let op = r["pin"].as_str().unwrap();
+    assert_eq!(r["format"], "QD01");
+    assert_eq!(r["selected_bytes"], r["budget_bytes"]);
+    assert_eq!(
+        read(&[
+            "equivalent",
+            "in",
+            "out",
+            "--pin",
+            pin,
+            "--other-pin",
+            op,
+            "--other-dictionary",
+            "dict"
+        ])["equivalent"],
+        true
+    );
+    pass(run(&[
+        "restore",
+        "out",
+        "recovered",
+        "--pin",
+        op,
+        "--dictionary",
+        "dict",
+    ]));
+    assert_eq!(f.get("recovered"), raw);
+    // Malformed Zstd dictionary magic, including a correct external digest.
+    let bad = [0x37, 0xa4, 0x30, 0xec, 1, 0, 0, 0, 0, 0, 0, 0];
+    f.put("invalid.qdict", bad);
+    let failed = run(&[
+        "optimize",
+        "in",
+        "fail",
+        "--pin",
+        pin,
+        "--dictionary",
+        "invalid.qdict",
+        "--dictionary-pin",
+        &hash(&bad),
+        "--json",
+    ]);
+    assert!(!failed.status.success());
+    let message: Value = serde_json::from_slice(&failed.stderr).unwrap();
+    assert!(message["error"].is_string());
+    assert!(!f.0.join("fail").exists());
+    f.put("wrong", [1, 2, 3]);
+    for args in [
+        vec!["restore", "out", "fail", "--pin", op],
+        vec![
+            "restore",
+            "out",
+            "fail",
+            "--pin",
+            op,
+            "--dictionary",
+            "wrong",
+        ],
+        vec![
+            "restore",
+            "out",
+            "fail",
+            "--pin",
+            pin,
+            "--dictionary",
+            "dict",
+        ],
+        vec![
+            "optimize",
+            "in",
+            "fail",
+            "--pin",
+            pin,
+            "--dictionary",
+            "dict",
+            "--dictionary-pin",
+            pin,
+        ],
+        vec![
+            "optimize",
+            "in",
+            "fail",
+            "--pin",
+            pin,
+            "--max-size-overhead",
+            "101%",
+        ],
+        vec!["optimize", "in", "fail", "--pin", pin, "--pin", pin],
+        vec![
+            "save",
+            "raw",
+            "fail",
+            "--geometry",
+            "shape",
+            "--optimize",
+            "invalid",
+        ],
+    ] {
+        assert!(!run(&args).status.success());
+        assert!(!f.0.join("fail").exists());
+    }
+    let mut damaged = f.get("out");
+    *damaged.last_mut().unwrap() ^= 1;
+    f.put("out", damaged);
+    assert!(
+        !run(&[
+            "restore",
+            "out",
+            "fail",
+            "--pin",
+            op,
+            "--dictionary",
+            "dict"
+        ])
+        .status
+        .success()
+    );
+    assert!(!f.0.join("fail").exists());
+    assert!(
+        fs::read_dir(&f.0).unwrap().all(|x| !x
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".tmp."))
+    );
+}

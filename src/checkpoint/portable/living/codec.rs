@@ -8,7 +8,7 @@ fn lag(tag: u8, g: &Geometry) -> usize {
         _ => 0,
     }
 }
-fn shuffle(x: &[u8], tag: u8, g: &Geometry, reverse: bool) -> Vec<u8> {
+pub(super) fn shuffle(x: &[u8], tag: u8, g: &Geometry, reverse: bool) -> Vec<u8> {
     let n = x.len() / 2;
     let cols = g.heads.len() * g.width;
     let mut y = vec![0; x.len()];

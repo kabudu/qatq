@@ -12,6 +12,7 @@ use std::{
     thread,
 };
 
+pub mod planner;
 const MAGIC: &[u8; 8] = b"QATQLP01";
 const ENTRY: usize = 72;
 const MAX_GEOMETRY: usize = 16384;
@@ -34,6 +35,7 @@ pub struct Sealed {
     file: File,
     #[cfg(not(unix))]
     file: Mutex<File>,
+    dictionary: Option<zstd::dict::DecoderDictionary<'static>>,
     geometry: Geometry,
     tokens: usize,
     size: usize,
@@ -112,14 +114,29 @@ impl Sealed {
         self.tokens
     }
     pub fn open(path: &Path, pin: &str) -> Fallible<Self> {
-        let mut f = crate::checkpoint::open_regular(path).map_err(err)?;
+        Self::from_file(
+            crate::checkpoint::open_regular(path).map_err(err)?,
+            pin,
+            None,
+        )
+    }
+    fn from_file(mut f: File, pin: &str, dictionary: Option<Vec<u8>>) -> Fallible<Self> {
+        f.rewind().map_err(err)?;
         let length = f.metadata().map_err(err)?.len();
         let mut index = vec![0; 16];
         f.read_exact(&mut index).map_err(err)?;
         let mut words = &index[8..];
         let n = super::super::word(&mut words)?;
         let count = super::super::word(&mut words)?;
-        if &index[..8] != MAGIC
+        let (magic, extra) = if dictionary.is_some() {
+            (b"QATQQD01", 32)
+        } else {
+            (MAGIC, 0)
+        };
+        if &index[..8] == b"QATQQD01" && dictionary.is_none() {
+            return Err("QD01 requires a dictionary".into());
+        }
+        if &index[..8] != magic
             || n > MAX_GEOMETRY
             || count == 0
             || count > RECORDS
@@ -128,7 +145,7 @@ impl Sealed {
             return Err("invalid LP01 prefix".into());
         }
         // Prefix limits bound this arithmetic even on 32-bit hosts.
-        let header = 16 + n + ENTRY * count;
+        let header = 16 + n + extra + ENTRY * count;
         if header as u64 > length {
             return Err("truncated LP01 index".into());
         }
@@ -139,6 +156,11 @@ impl Sealed {
         }
         let geometry: Geometry =
             serde_json::from_slice(&index[16..16 + n]).map_err(|e| e.to_string())?;
+        if let Some(d) = &dictionary
+            && Sha256::digest(d)[..] != index[16 + n..16 + n + extra]
+        {
+            return Err("dictionary mismatch".into());
+        }
         let stride = geometry.check()?;
         let num = geometry.layers.len() * 2;
         if !count.is_multiple_of(num) {
@@ -146,7 +168,7 @@ impl Sealed {
         }
         let count = count / num;
         let mut offset = index.len() as u64;
-        let body = &index[16 + n..];
+        let body = &index[16 + n + extra..];
         let mut streams = Vec::with_capacity(num);
         let mut size = 0usize;
         for (s, entries) in body.chunks_exact(count * ENTRY).enumerate() {
@@ -189,6 +211,11 @@ impl Sealed {
             #[cfg(not(unix))]
             file: Mutex::new(f),
             geometry,
+            dictionary: dictionary
+                .as_deref()
+                .map(zstd::dict::DecoderDictionary::try_copy)
+                .transpose()
+                .map_err(err)?,
             tokens: size / stride,
             size,
             streams,
@@ -199,6 +226,10 @@ impl Sealed {
         if let Some(hook) = self.before_read {
             hook(i)
         }
+        let data = self.payload_stream(i)?;
+        self.decode(i, &mut data.as_slice())
+    }
+    fn payload_stream(&self, i: usize) -> Fallible<Vec<u8>> {
         let stream = &self.streams[i];
         // Each record contributes at most raw+1, and the whole stream is capped.
         let len = stream.records.iter().map(|r| r.len).sum();
@@ -216,7 +247,7 @@ impl Sealed {
             f.seek(SeekFrom::Start(stream.start)).map_err(err)?;
             f.read_exact(&mut data).map_err(err)?;
         }
-        self.decode(i, &mut data.as_slice())
+        Ok(data)
     }
     fn decode(&self, i: usize, data: &mut &[u8]) -> Fallible<Vec<u8>> {
         let mut out = if self.streams[i].records.len() == 1 {
@@ -224,12 +255,23 @@ impl Sealed {
         } else {
             Vec::with_capacity(self.size)
         };
+        let mut decoder = None;
         for r in &self.streams[i].records {
             let bytes = data.split_off(..r.len).ok_or("truncated record")?;
             if Sha256::digest(bytes)[..] != r.encoded_hash {
                 return Err("encoded hash mismatch".into());
             }
-            let raw = codec::decode(bytes, r.raw, &self.geometry, None)?;
+            let raw = if bytes.first() == Some(&10) {
+                planner::unpack(
+                    bytes,
+                    r.raw,
+                    &self.geometry,
+                    self.dictionary.as_ref(),
+                    &mut decoder,
+                )?
+            } else {
+                codec::decode(bytes, r.raw, &self.geometry, None)?
+            };
             if raw.len() != r.raw || Sha256::digest(&raw)[..] != r.raw_hash {
                 return Err("decoded hash mismatch".into());
             }
