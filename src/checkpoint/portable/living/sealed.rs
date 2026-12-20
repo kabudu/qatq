@@ -38,6 +38,43 @@ fn tile_digest(data: &[u8]) -> [u8; 32] {
     Sha256::digest(data).into()
 }
 
+// The caller verifies the appended region before exposing the private buffer.
+// Use this same decode path when measuring plans and replaying candidates.
+fn append_tile<'a>(
+    bytes: &[u8],
+    len: usize,
+    g: &Geometry,
+    dictionary: Option<&'a zstd::dict::DecoderDictionary<'static>>,
+    decoder: &mut Option<zstd::bulk::Decompressor<'a>>,
+    out: &mut Vec<u8>,
+) -> Fallible<()> {
+    match bytes {
+        [0, raw @ ..] if raw.len() == len => out.extend_from_slice(raw),
+        [1, frame @ ..] => {
+            if !len.is_multiple_of(2) {
+                return Err("invalid plane length".into());
+            }
+            let split = zstd_decompress_exact(frame, len).map_err(err)?;
+            let (lo, hi) = split.split_at(len / 2);
+            let start = out.len();
+            out.resize(start + len, 0);
+            crate::fast_paths::untranspose_u16_le_into(hi, lo, false, &mut out[start..]);
+        }
+        _ => {
+            let raw = planner::unpack(bytes, len, g, dictionary, decoder)?;
+            if raw.len() != len {
+                return Err("invalid decoded length".into());
+            }
+            if out.capacity() == 0 {
+                *out = raw
+            } else {
+                out.extend_from_slice(&raw)
+            }
+        }
+    }
+    Ok(())
+}
+
 struct Record {
     len: usize,
     raw: usize,
@@ -283,47 +320,18 @@ impl Sealed {
             if tile_digest(bytes) != r.encoded_hash {
                 return Err("encoded hash mismatch".into());
             }
-            // The output stays private until every record verifies. Copy
-            // raw records once and interleave split planes directly into it.
-            if let [0, raw @ ..] = bytes {
-                if raw.len() != r.raw || tile_digest(raw) != r.raw_hash {
-                    return Err("decoded hash mismatch".into());
-                }
-                out.extend_from_slice(raw);
-                continue;
-            }
-            if let [1, frame @ ..] = bytes {
-                if !r.raw.is_multiple_of(2) {
-                    return Err("invalid plane length".into());
-                }
-                let split = zstd_decompress_exact(frame, r.raw).map_err(err)?;
-                let (lo, hi) = split.split_at(r.raw / 2);
-                let start = out.len();
-                out.resize(start + r.raw, 0);
-                crate::fast_paths::untranspose_u16_le_into(hi, lo, false, &mut out[start..]);
-                if tile_digest(&out[start..]) != r.raw_hash {
-                    return Err("decoded hash mismatch".into());
-                }
-                continue;
-            }
-            let raw = if bytes.first() == Some(&10) {
-                planner::unpack(
-                    bytes,
-                    r.raw,
-                    &self.geometry,
-                    self.dictionary.as_ref(),
-                    &mut decoder,
-                )?
-            } else {
-                codec::decode(bytes, r.raw, &self.geometry, None)?
-            };
-            if raw.len() != r.raw || tile_digest(&raw) != r.raw_hash {
+            let start = out.len();
+            append_tile(
+                bytes,
+                r.raw,
+                &self.geometry,
+                self.dictionary.as_ref(),
+                &mut decoder,
+                &mut out,
+            )?;
+            if tile_digest(&out[start..]) != r.raw_hash {
                 return Err("decoded hash mismatch".into());
             }
-            if r.raw == self.size {
-                return Ok(raw);
-            }
-            out.extend(raw);
         }
         Ok(out)
     }

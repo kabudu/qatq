@@ -2993,6 +2993,24 @@ fn planner_dictionary_and_atomic_output() {
         dp,
     ]);
     let op = r["pin"].as_str().unwrap();
+    for command in ["inspect", "verify"] {
+        assert!(pass(run(&[command, "--help"])).contains("--dictionary"));
+        let receipt = read(&[
+            command,
+            "out",
+            "--pin",
+            op,
+            "--dictionary",
+            "dict",
+            "--json",
+        ]);
+        assert_eq!(receipt["verified"], true);
+        assert!(
+            !run(&[command, "out", "--dictionary", "dict"])
+                .status
+                .success()
+        );
+    }
     let independent = report["smallest_tested_bytes"].as_u64().unwrap();
     assert_eq!(r["independent_minimum_bytes"], independent);
     let minimum = r["selected_bytes"].as_u64().unwrap();

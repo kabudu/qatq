@@ -229,11 +229,11 @@ pub(super) fn handle(args: &[String]) -> Result<bool, String> {
         }
         #[cfg(feature = "checkpoint")]
         ["verify"] => {
-            "qatq verify FILE --pin PIN\nVerify all members and payloads without writing output."
+            "qatq verify FILE --pin PIN [--dictionary FILE]\nFor QD01 supply its dictionary. Verify all members and payloads without writing output."
         }
         #[cfg(feature = "checkpoint")]
         ["inspect"] => {
-            "qatq inspect FILE [--pin PIN]\nWithout a pin only the untrusted header is identified. With a pin all payloads are verified."
+            "qatq inspect FILE [--pin PIN] [--dictionary FILE]\nFor verified QD01 inspection supply both --pin and --dictionary. Without a pin only the untrusted header is identified. With a pin all payloads are verified."
         }
         _ if topics.len() > 1 => return Ok(false),
         _ => return Err("unknown topic. Try qatq --help".into()),

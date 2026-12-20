@@ -104,6 +104,7 @@ impl TilePlan {
         }
         let mut choices = Vec::<Choice>::new();
         let mut context = None;
+        let mut restored = Vec::with_capacity(raw.len());
         for bytes in variants {
             if bytes.len() > raw.len() + 1 || choices.iter().any(|c| c.bytes == bytes) {
                 continue;
@@ -112,7 +113,8 @@ impl TilePlan {
             for ns in &mut samples {
                 let start = Instant::now();
                 std::hint::black_box(tile_digest(&bytes));
-                let restored = unpack(&bytes, raw.len(), g, prepared, &mut context)?;
+                restored.clear();
+                append_tile(&bytes, raw.len(), g, prepared, &mut context, &mut restored)?;
                 let decoded = tile_digest(&restored);
                 *ns = start.elapsed().as_nanos() as u64;
                 if decoded[..] != hash || restored != raw {
@@ -345,10 +347,19 @@ impl Input {
             let replay = |original: bool| -> Fallible<i64> {
                 let start = Instant::now();
                 let mut context = None;
+                let mut raw = Vec::new();
                 for t in &tiles {
                     let c = if original { &t.choices[0] } else { t.chosen() };
                     std::hint::black_box(tile_digest(&c.bytes));
-                    let raw = unpack(&c.bytes, t.raw, g, prepared.as_ref(), &mut context)?;
+                    raw.clear();
+                    append_tile(
+                        &c.bytes,
+                        t.raw,
+                        g,
+                        prepared.as_ref(),
+                        &mut context,
+                        &mut raw,
+                    )?;
                     if tile_digest(&raw) != t.hash {
                         return Err("replay mismatch".into());
                     }
