@@ -1,4 +1,4 @@
-# QATQ v0.9.0 collective checkpoints
+# QATQ v0.9 collective checkpoints
 
 ## Running checklist
 
@@ -179,7 +179,7 @@ Limit each collection to 1–16 snapshots, 64 MiB per snapshot, 256 MiB combined
 
 On one M4, restoring four related 4 MiB Phi-4 Mini tensor snapshots from resident buffers took 2.69 ms f16 and 2.60 ms bf16 with plain CL01. The v0.8.0 PB01 baselines took 7.07 and 7.58 ms. Sixteen related snapshots restored 3.26× and 3.53× faster. Plain CL01 saved 3.4–3.6% at four snapshots and 7.7–8.1% at sixteen. These workloads missed the 30–50% storage goal. Repeated identical inputs can grow slightly. Training reduced size further but was slower than PB01 for disjoint prompts. These are local tensor buffer results with four workers, excluding runtime import and disk. Read the [full measurements and replay steps](../validation/checkpoint-v0.9.0/README.md), [prior art](../validation/checkpoint-v0.9.0/AUDIT.md) and [Neon review dispositions](../validation/checkpoint-v0.9.0/REVIEWS.md).
 
-## Restore-aware planning (unreleased v0.9.1)
+## Restore-aware planning (v0.9.1)
 
 Use this opt-in workflow for ordered, token-major K,V streams. Ordinary `save --layout` still uses the existing profiles and formats. A portable layout does not describe the head geometry required here. Use your model's actual geometry and keep all pins in separate trusted storage.
 
