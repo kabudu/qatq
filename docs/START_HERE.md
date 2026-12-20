@@ -8,7 +8,7 @@ Use **compress** for a single tensor. Use **save** for a checkpoint with a model
 
 ### Install
 
-[Install QATQ v0.9.0](../README.md#install) and run `qatq --version`. Alternatively, with Rust 1.96 or later, run `cargo install qatq --version 0.9.0 --locked --bin qatq`. The longer v0.8.0 commands below still work. Run examples in a fresh private directory using a POSIX shell and Python 3. A successful `cmp` prints nothing. Use a fresh directory each time. New commands never replace existing output files.
+[Install QATQ v0.9.1](../README.md#install) and run `qatq --version`. Alternatively, with Rust 1.96 or later, run `cargo install qatq --version 0.9.1 --locked --bin qatq`. The longer v0.8.0 commands below still work. Run examples in a fresh private directory using a POSIX shell and Python 3. A successful `cmp` prints nothing. Use a fresh directory each time. New commands never replace existing output files.
 
 ### Your first tensor
 
@@ -127,3 +127,5 @@ Generate completions with `qatq completions bash`, `qatq completions zsh` or `qa
 ## Research and engineering
 
 See [architecture](ARCHITECTURE.md), [benchmark evidence](../validation/checkpoint-v0.9.0/living/sealed/README.md), [Capacity Oracle](../README.md#capacity-oracle) and the [CLI validation checklist](../validation/checkpoint-v0.9.0/ux/README.md). Historical implementation notes remain in the versioned guides.
+
+For opt-in LP01 optimisation and experimental dictionary use, see [restore-aware planning and shared dictionaries](CHECKPOINT_V0_9.md#restore-aware-planning-v091).

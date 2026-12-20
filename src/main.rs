@@ -31,7 +31,17 @@ fn main() {
         if matches!(
             env::args().nth(1).as_deref(),
             Some(
-                "compress" | "decompress" | "save" | "restore" | "verify" | "inspect" | "recommend"
+                "compress"
+                    | "decompress"
+                    | "save"
+                    | "restore"
+                    | "verify"
+                    | "inspect"
+                    | "recommend"
+                    | "analyze"
+                    | "optimize"
+                    | "equivalent"
+                    | "dictionary"
             )
         ) && env::args()
             .skip(2)
@@ -58,6 +68,19 @@ fn run(_recovery: &mut Option<(String, String)>) -> Result<(), String> {
     }
     match args.get(1).map(String::as_str) {
         Some(cmd @ ("compress" | "decompress")) => simple::run(cmd, &args[2..]),
+        #[cfg(feature = "checkpoint")]
+        Some("analyze" | "optimize" | "equivalent" | "dictionary") => {
+            qatq::checkpoint::portable::living::planner::run(&args[1..])
+        }
+        #[cfg(feature = "checkpoint")]
+        Some("save")
+            if args[2..]
+                .iter()
+                .take_while(|s| s.as_str() != "--")
+                .any(|s| s == "--optimize" || s == "--geometry" || s == "--dictionary") =>
+        {
+            qatq::checkpoint::portable::living::planner::run(&args[1..])
+        }
         #[cfg(feature = "checkpoint")]
         Some("save" | "restore" | "verify" | "inspect" | "recommend") => {
             qatq::checkpoint::portable::guided::run(&args[1..], _recovery)

@@ -419,6 +419,6 @@ pub(super) fn run(args: &[&str]) -> Fallible<()> {
     cli::run(args)
 }
 mod sealed;
-pub use sealed::Sealed;
+pub use sealed::{Sealed, planner};
 mod adaptive;
 pub use adaptive::Selection;
