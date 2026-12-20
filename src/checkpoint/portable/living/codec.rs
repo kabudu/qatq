@@ -15,10 +15,7 @@ pub(super) fn shuffle(x: &[u8], tag: u8, g: &Geometry, reverse: bool) -> Vec<u8>
     if tag < 6 {
         if reverse {
             let (lo, hi) = x.split_at(n);
-            for ((pair, &a), &b) in y.chunks_exact_mut(2).zip(lo).zip(hi) {
-                pair[0] = a;
-                pair[1] = b
-            }
+            crate::fast_paths::untranspose_u16_le_into(hi, lo, false, &mut y);
         } else {
             let (lo, hi) = y.split_at_mut(n);
             for ((pair, a), b) in x.chunks_exact(2).zip(lo).zip(hi) {
@@ -130,6 +127,31 @@ pub(super) fn decode(
         }
         _ => Err("invalid tile codec".into()),
     }
+}
+
+/// Keep one tag-1 frame for old readers. A block boundary stops the
+/// high-entropy low bytes from diluting the high plane's literal model.
+pub(super) fn plane_frame(
+    split: &[u8],
+    context: &mut zstd::zstd_safe::CCtx<'static>,
+) -> Fallible<Vec<u8>> {
+    use zstd::zstd_safe::{CParameter, Strategy};
+    let mut frame = zstd::stream::write::Encoder::with_context(vec![1], context);
+    frame
+        .set_parameter(CParameter::CompressionLevel(1))
+        .map_err(err)?;
+    frame
+        .set_pledged_src_size(Some(split.len() as u64))
+        .map_err(err)?;
+    frame
+        .set_parameter(CParameter::Strategy(Strategy::ZSTD_fast))
+        .map_err(err)?;
+    frame.set_parameter(CParameter::MinMatch(7)).map_err(err)?;
+    let (lo, hi) = split.split_at(split.len() / 2);
+    frame.write_all(lo).map_err(err)?;
+    frame.flush().map_err(err)?;
+    frame.write_all(hi).map_err(err)?;
+    frame.finish().map_err(err)
 }
 
 pub(super) fn dense(raw: &[u8], g: &Geometry) -> Fallible<Vec<u8>> {

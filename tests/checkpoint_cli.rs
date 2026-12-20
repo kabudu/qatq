@@ -2993,6 +2993,15 @@ fn planner_dictionary_and_atomic_output() {
         dp,
     ]);
     let op = r["pin"].as_str().unwrap();
+    let independent = report["smallest_tested_bytes"].as_u64().unwrap();
+    assert_eq!(r["independent_minimum_bytes"], independent);
+    let minimum = r["selected_bytes"].as_u64().unwrap();
+    let dict_len = f.get("dict").len() as u64;
+    let threshold = independent
+        .checked_sub(minimum)
+        .filter(|n| *n > 0)
+        .map(|n| dict_len / n + 1);
+    assert_eq!(r["dictionary_break_even_files"], json!(threshold));
     assert_eq!(r["format"], "QD01");
     assert_eq!(r["selected_bytes"], r["budget_bytes"]);
     assert_eq!(

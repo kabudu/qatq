@@ -667,3 +667,93 @@ fn canonical_sealed_identity_and_budget() {
     assert!(restored.optimize(Some(&out), 2).is_err());
     assert!(!out.exists());
 }
+
+#[test]
+fn plane_frames_roundtrip_and_reject_trailing_or_missing_bytes() {
+    let g = Geometry {
+        width: 1,
+        heads: vec![0],
+        layers: vec![0],
+        ..shape()
+    };
+    for n in [
+        1,
+        3,
+        15,
+        16,
+        17,
+        63,
+        127,
+        128,
+        129,
+        65535,
+        65536,
+        65537,
+        TILE / 2,
+    ] {
+        let raw: Vec<_> = (0..n).flat_map(|i| (i as u16).to_le_bytes()).collect();
+        let split = codec::shuffle(&raw, 1, &g, false);
+        let mut frame = codec::plane_frame(&split, &mut zstd::zstd_safe::CCtx::create()).unwrap();
+        assert_eq!(frame[0], 1);
+        assert_eq!(codec::decode(&frame, raw.len(), &g, None).unwrap(), raw);
+        assert!(codec::decode(&frame[..frame.len() - 1], raw.len(), &g, None).is_err());
+        frame.push(0);
+        assert!(codec::decode(&frame, raw.len(), &g, None).is_err());
+    }
+}
+
+#[test]
+fn sealed_mixed_plane_and_raw_tiles_stage_until_final_hash() {
+    use sha2::Digest;
+    let d = Temp::new();
+    let g = shape();
+    let meta = serde_json::to_vec(&g).unwrap();
+    let mut index = b"QATQLP01".to_vec();
+    index.extend((meta.len() as u32).to_le_bytes());
+    index.extend(12u32.to_le_bytes());
+    index.extend(meta);
+    let mut body = vec![];
+    let mut expected = vec![];
+    for i in 0..12 {
+        let raw = vec![i; 520];
+        let bytes = if i % 3 == 0 {
+            codec::trial(&raw, 2, &g, None).unwrap()
+        } else if i % 3 == 1 {
+            codec::trial(&raw, 0, &g, None).unwrap()
+        } else {
+            codec::plane_frame(
+                &codec::shuffle(&raw, 1, &g, false),
+                &mut zstd::zstd_safe::CCtx::create(),
+            )
+            .unwrap()
+        };
+        index.extend(65u32.to_le_bytes());
+        index.extend((bytes.len() as u32).to_le_bytes());
+        index.extend(sha2::Sha256::digest(&bytes));
+        index.extend(sha2::Sha256::digest(&raw));
+        body.extend(bytes);
+        expected.extend(raw);
+    }
+    let input = d.0.join("mixed");
+    let output = d.0.join("out");
+    for wrong in [false, true] {
+        if wrong {
+            *index.last_mut().unwrap() ^= 1
+        }
+        fs::write(&input, [index.as_slice(), body.as_slice()].concat()).unwrap();
+        let file = Sealed::open(&input, &digest(&index)).unwrap();
+        let mut out = vec![42; 1560];
+        if wrong {
+            assert!(file.restore_into(3, &mut out).is_err());
+            assert_eq!(out, vec![42; 1560]);
+            assert!(file.restore_file(&output).is_err());
+            assert!(!output.exists());
+        } else {
+            file.restore_into(3, &mut out).unwrap();
+            assert_eq!(out, &expected[4680..]);
+            file.restore_file(&output).unwrap();
+            assert_eq!(fs::read(&output).unwrap(), expected);
+            fs::remove_file(&output).unwrap();
+        }
+    }
+}

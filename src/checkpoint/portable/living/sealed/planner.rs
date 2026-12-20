@@ -83,24 +83,23 @@ impl TilePlan {
         g: &Geometry,
         encoder: Option<&mut zstd::bulk::Compressor<'_>>,
         prepared: Option<&Prepared>,
+        plane_context: &mut zstd::zstd_safe::CCtx<'static>,
     ) -> Fallible<Self> {
         let hash: [u8; 32] = Sha256::digest(raw).into();
         if !(2..=raw.len() + 1).contains(&original.len()) {
             return Err("invalid original".into());
         }
+        let split = codec::shuffle(raw, 1, g, false);
         let mut variants = vec![
             original,
             codec::trial(raw, 0, g, None)?,
             codec::trial(raw, 1, g, None)?,
             codec::dense(raw, g)?,
+            codec::plane_frame(&split, plane_context)?,
         ];
         if let Some(encoder) = encoder {
             let mut encoded = vec![10];
-            encoded.extend(
-                encoder
-                    .compress(&codec::shuffle(raw, 1, g, false))
-                    .map_err(err)?,
-            );
+            encoded.extend(encoder.compress(&split).map_err(err)?);
             variants.push(encoded);
         }
         let mut choices = Vec::<Choice>::new();
@@ -112,9 +111,9 @@ impl TilePlan {
             let mut samples = [0; 5];
             for ns in &mut samples {
                 let start = Instant::now();
-                std::hint::black_box(Sha256::digest(&bytes));
+                std::hint::black_box(tile_digest(&bytes));
                 let restored = unpack(&bytes, raw.len(), g, prepared, &mut context)?;
-                let decoded = Sha256::digest(&restored);
+                let decoded = tile_digest(&restored);
                 *ns = start.elapsed().as_nanos() as u64;
                 if decoded[..] != hash || restored != raw {
                     return Err("candidate failed exact verification".into());
@@ -257,6 +256,8 @@ impl Input {
             .map(|dict| zstd::bulk::Compressor::with_dictionary(3, dict))
             .transpose()
             .map_err(err)?;
+        let mut plane_context =
+            zstd::zstd_safe::CCtx::try_create().ok_or("cannot allocate encoder")?;
         let mut tiles = vec![];
         for (raw, encoded) in self.records {
             h.update(&raw);
@@ -266,12 +267,27 @@ impl Input {
                 g,
                 encoder.as_mut(),
                 prepared.as_ref(),
+                &mut plane_context,
             )?);
         }
         let id = crate::checkpoint::hex_digest(&h.finalize());
         let header = index.len() + ENTRY * tiles.len();
         let minimum = header + tiles.iter().map(|t| t.chosen().bytes.len()).sum::<usize>();
         let budget = minimum + ((minimum as u64 * percent as u64) / 100) as usize;
+        // Also report the best independent representation at this tile
+        // partition. The dictionary costs a 32-byte commitment per file.
+        let independent = header - if d.is_some() { 32 } else { 0 }
+            + tiles
+                .iter()
+                .map(|t| {
+                    t.choices
+                        .iter()
+                        .filter(|c| c.bytes[0] != 10)
+                        .map(|c| c.bytes.len())
+                        .min()
+                        .unwrap_or(t.raw + 1)
+                })
+                .sum::<usize>();
         allocate(&mut tiles, budget - minimum);
         let original_ns = tiles.iter().map(|t| t.choices[0].ns).sum::<u64>();
         let projected = tiles.iter().map(|t| t.chosen().ns).sum::<u64>();
@@ -315,6 +331,15 @@ impl Input {
             "tiles":tiles.len(),"unchanged_tiles":tiles.iter().filter(|t|t.selected==0).count(),
             "input_estimated_ns":original_ns,"selected_estimated_ns":tiles.iter().map(|t|t.chosen().ns).sum::<u64>(),
             "measurement":"sum of 5-trial hot tile medians including both hashes, excludes I/O"});
+        if let Some(dict) = &d {
+            report["independent_minimum_bytes"] = json!(independent);
+            report["dictionary_break_even_files"] = json!(
+                independent
+                    .checked_sub(minimum)
+                    .filter(|v| *v > 0)
+                    .map(|v| dict.len() / v + 1)
+            );
+        }
         if out.is_none() {
             let mut diffs = [0i64; 9];
             let replay = |original: bool| -> Fallible<i64> {
@@ -322,9 +347,9 @@ impl Input {
                 let mut context = None;
                 for t in &tiles {
                     let c = if original { &t.choices[0] } else { t.chosen() };
-                    std::hint::black_box(Sha256::digest(&c.bytes));
+                    std::hint::black_box(tile_digest(&c.bytes));
                     let raw = unpack(&c.bytes, t.raw, g, prepared.as_ref(), &mut context)?;
-                    if Sha256::digest(&raw)[..] != t.hash {
+                    if tile_digest(&raw) != t.hash {
                         return Err("replay mismatch".into());
                     }
                 }

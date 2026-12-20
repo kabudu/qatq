@@ -1,5 +1,7 @@
 # Restore optimisation research, v0.9.1
 
+These initial measurements describe commit 8d62096. See [the follow-up](tuning/README.md) for the current decoder, dictionary economics and fresh replay instructions.
+
 - [x] Pin baseline v0.9.0 (5b11004). Preserve existing LP01 readers and CLI defaults.
 - [x] Canonical identity and verified equivalence across tile boundaries.
 - [x] Restore-aware selection under a global complete-file budget.

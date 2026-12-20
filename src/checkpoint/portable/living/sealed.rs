@@ -16,6 +16,28 @@ pub mod planner;
 const MAGIC: &[u8; 8] = b"QATQLP01";
 const ENTRY: usize = 72;
 const MAX_GEOMETRY: usize = 16384;
+// Only the one-shot tile verifier dispatches to CommonCrypto. Writers still
+// commit the portable SHA-256 digest, so both implementations must agree.
+fn tile_digest(data: &[u8]) -> [u8; 32] {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if let Ok(len) = u32::try_from(data.len())
+        && len >= 1024
+    {
+        unsafe extern "C" {
+            fn CC_SHA256(data: *const std::ffi::c_void, len: u32, md: *mut u8) -> *mut u8;
+        }
+        let mut out = [0u8; 32];
+        // SAFETY: CommonDigest.h defines CC_LONG as uint32_t. data covers
+        // exactly len readable bytes, out is a distinct 32-byte writable
+        // buffer and this synchronous system routine retains neither pointer.
+        let result = unsafe { CC_SHA256(data.as_ptr().cast(), len, out.as_mut_ptr()) };
+        if result == out.as_mut_ptr() {
+            return out;
+        }
+    }
+    Sha256::digest(data).into()
+}
+
 struct Record {
     len: usize,
     raw: usize,
@@ -258,8 +280,31 @@ impl Sealed {
         let mut decoder = None;
         for r in &self.streams[i].records {
             let bytes = data.split_off(..r.len).ok_or("truncated record")?;
-            if Sha256::digest(bytes)[..] != r.encoded_hash {
+            if tile_digest(bytes) != r.encoded_hash {
                 return Err("encoded hash mismatch".into());
+            }
+            // The output stays private until every record verifies. Copy
+            // raw records once and interleave split planes directly into it.
+            if let [0, raw @ ..] = bytes {
+                if raw.len() != r.raw || tile_digest(raw) != r.raw_hash {
+                    return Err("decoded hash mismatch".into());
+                }
+                out.extend_from_slice(raw);
+                continue;
+            }
+            if let [1, frame @ ..] = bytes {
+                if !r.raw.is_multiple_of(2) {
+                    return Err("invalid plane length".into());
+                }
+                let split = zstd_decompress_exact(frame, r.raw).map_err(err)?;
+                let (lo, hi) = split.split_at(r.raw / 2);
+                let start = out.len();
+                out.resize(start + r.raw, 0);
+                crate::fast_paths::untranspose_u16_le_into(hi, lo, false, &mut out[start..]);
+                if tile_digest(&out[start..]) != r.raw_hash {
+                    return Err("decoded hash mismatch".into());
+                }
+                continue;
             }
             let raw = if bytes.first() == Some(&10) {
                 planner::unpack(
@@ -272,7 +317,7 @@ impl Sealed {
             } else {
                 codec::decode(bytes, r.raw, &self.geometry, None)?
             };
-            if raw.len() != r.raw || Sha256::digest(&raw)[..] != r.raw_hash {
+            if raw.len() != r.raw || tile_digest(&raw) != r.raw_hash {
                 return Err("decoded hash mismatch".into());
             }
             if r.raw == self.size {
@@ -413,5 +458,32 @@ impl Sealed {
             self.read_stream(i)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn tile_verification_matches_portable_sha256() {
+    let b: Vec<_> = (0..TILE + 3)
+        .map(|i| (i.wrapping_mul(31) >> 4) as u8)
+        .collect();
+    for n in [
+        0,
+        1,
+        63,
+        64,
+        65,
+        1023,
+        1024,
+        1025,
+        32768,
+        131073,
+        TILE,
+        TILE + 1,
+    ] {
+        for start in [0, 1, 2] {
+            let data = &b[start..start + n];
+            assert_eq!(tile_digest(data)[..], Sha256::digest(data)[..]);
+        }
     }
 }
