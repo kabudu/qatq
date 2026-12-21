@@ -2,6 +2,7 @@
 use super::*;
 use serde_json::{Value, json};
 use std::time::Instant;
+mod workload;
 const LIMIT: usize = 64 << 20;
 type Prepared = zstd::dict::DecoderDictionary<'static>;
 const DICT: usize = 8192;
@@ -452,8 +453,9 @@ impl Sealed {
     }
 }
 
-pub const HELP:&str="qatq analyze LP01 --pin PIN
-qatq optimize LP01 NEW --pin PIN [--max-size-overhead 2%]
+pub const HELP:&str="qatq window LP01 NEW --pin PIN --stream I --start TOKEN --end EXCLUSIVE
+qatq analyze LP01 --pin PIN [--workload FILE]
+qatq optimize LP01 NEW --pin PIN [--max-size-overhead 2%] [--workload FILE]
 qatq equivalent LEFT RIGHT --pin LEFT_PIN --other-pin RIGHT_PIN
 qatq dictionary train LP01 NEW_DICT --pin PIN
 qatq save RAW NEW --geometry GEOMETRY.json --optimize restore
@@ -495,6 +497,23 @@ pub fn run(args: &[String]) -> Fallible<()> {
         Ok(())
     };
     let result = match (cmd, paths.as_slice()) {
+        ("window", [source, out]) => {
+            let pin = opts.remove("--pin").ok_or("supply trusted --pin")?;
+            let mut number = |key: &str| {
+                opts.remove(key)
+                    .and_then(|x| x.parse::<usize>().ok())
+                    .ok_or_else(|| format!("expected integer {key}"))
+            };
+            let (i, a, b) = (number("--stream")?, number("--start")?, number("--end")?);
+            check(&opts)?;
+            let s = Sealed::open(Path::new(source), pin)?;
+            let raw = s.read_window(i, a..b)?;
+            write_staged(Path::new(out), false, |f| {
+                f.write_all(&raw).map_err(err)?;
+                f.sync_all().map_err(err)
+            })?;
+            json!({"bytes":raw.len()})
+        }
         ("dictionary", ["train", source, out]) => {
             let pin = opts.remove("--pin").ok_or("supply trusted --pin")?;
             check(&opts)?;
@@ -529,6 +548,17 @@ pub fn run(args: &[String]) -> Fallible<()> {
                 .unwrap_or(p)
                 .parse::<usize>()
                 .map_err(|_| "expected integer percent")?;
+            if cmd != "save"
+                && let Some(profile) = opts.remove("--workload")
+            {
+                let pin = opts.remove("--pin").ok_or("supply trusted --pin")?;
+                check(&opts)?;
+                let s = Sealed::open(Path::new(source), pin)?;
+                let report =
+                    workload::run(&s, paths.get(1).map(Path::new), Path::new(profile), percent)?;
+                println!("{report}");
+                return Ok(());
+            }
             let d = if let Some(path) = opts.remove("--dictionary") {
                 let pin = opts
                     .remove("--dictionary-pin")

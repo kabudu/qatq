@@ -1,6 +1,6 @@
 //! Preserve legacy output for actual operations. Help is a successful read.
 #[cfg(feature = "checkpoint")]
-const COMMANDS: &str = "compress decompress save restore inspect verify recommend analyze optimize equivalent dictionary checkpoint encode encode-chunked decode fixture completions";
+const COMMANDS: &str = "compress decompress save restore inspect verify recommend window identity analyze optimize equivalent dictionary checkpoint encode encode-chunked decode fixture completions";
 #[cfg(not(feature = "checkpoint"))]
 const COMMANDS: &str = "compress decompress encode encode-chunked decode fixture completions";
 
@@ -204,9 +204,8 @@ pub(super) fn handle(args: &[String]) -> Result<bool, String> {
             return Err("unknown checkpoint topic. Try qatq checkpoint --help".into());
         }
         #[cfg(feature = "checkpoint")]
-        ["analyze" | "optimize" | "equivalent" | "dictionary"] | ["dictionary", "train"] => {
-            qatq::checkpoint::portable::living::planner::HELP
-        }
+        ["window" | "identity" | "analyze" | "optimize" | "equivalent" | "dictionary"]
+        | ["dictionary", "train"] => qatq::checkpoint::portable::living::planner::HELP,
         #[cfg(feature = "checkpoint")]
         ["save" | "recommend"] => {
             println!(

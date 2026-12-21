@@ -292,30 +292,39 @@ impl Sealed {
         let stream = &self.streams[i];
         // Each record contributes at most raw+1, and the whole stream is capped.
         let len = stream.records.iter().map(|r| r.len).sum();
+        self.payload_at(stream.start, len)
+    }
+    fn payload_at(&self, offset: u64, len: usize) -> Fallible<Vec<u8>> {
         let mut data = vec![0; len];
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileExt;
-            self.file
-                .read_exact_at(&mut data, stream.start)
-                .map_err(err)?;
+            self.file.read_exact_at(&mut data, offset).map_err(err)?;
         }
         #[cfg(not(unix))]
         {
             let mut f = self.file.lock().map_err(|_| "file lock poisoned")?;
-            f.seek(SeekFrom::Start(stream.start)).map_err(err)?;
+            f.seek(SeekFrom::Start(offset)).map_err(err)?;
             f.read_exact(&mut data).map_err(err)?;
         }
         Ok(data)
     }
     fn decode(&self, i: usize, data: &mut &[u8]) -> Fallible<Vec<u8>> {
-        let mut out = if self.streams[i].records.len() == 1 {
+        self.decode_records(&self.streams[i].records, data, self.size)
+    }
+    fn decode_records(
+        &self,
+        records: &[Record],
+        data: &mut &[u8],
+        size: usize,
+    ) -> Fallible<Vec<u8>> {
+        let mut out = if records.len() == 1 {
             Vec::new()
         } else {
-            Vec::with_capacity(self.size)
+            Vec::with_capacity(size)
         };
         let mut decoder = None;
-        for r in &self.streams[i].records {
+        for r in records {
             let bytes = data.split_off(..r.len).ok_or("truncated record")?;
             if tile_digest(bytes) != r.encoded_hash {
                 return Err("encoded hash mismatch".into());
