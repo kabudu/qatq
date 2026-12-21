@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as temp:
         proof=["equivalent","--proof",a,b,"--pin",left["receipt_pin"],"--other-pin",right["receipt_pin"]]
         assert call(*proof,*scope)["payloads_checked"] is False
         call(*proof,*([] if scope else window),fail=True)
-        call(*proof,*scope,"--pin",pin,fail=True)
+        call(*proof[:5],pin,*proof[6:],*scope,fail=True)
         call("identity",bad,"--pin",other,"--receipt",tmp/"failure",*scope,fail=True)
         call("identity",out,"--pin",other,"--receipt",b,*scope,fail=True)
         b.write_bytes(a.read_bytes()+b" ")

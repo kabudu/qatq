@@ -98,37 +98,29 @@ struct Layout {
     pieces: Vec<Piece>,
     bytes: usize,
 }
-// Limit buffered variants to the original, smallest, fastest and fastest compact candidate per tile.
+// Keep every non-dominated encoding. The first source choice is also
+// required for comparison and for rolling back to the original payload.
 fn trim(mut tile: TilePlan, retained: bool) -> TilePlan {
-    let fastest = tile
+    let keep: Vec<_> = tile
         .choices
         .iter()
         .enumerate()
-        .min_by_key(|(_, c)| c.ns)
-        .map(|(i, _)| i);
-    // A raw record may be fastest but too costly. Keep a compressed
-    // alternative so the remaining allowance can still buy cheaper decode.
-    let compact = tile
-        .choices
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| {
-            c.bytes[0] != 0 && c.bytes.len() <= tile.chosen().bytes.len() + tile.raw / 32
+        .map(|(i, c)| {
+            (retained && i == 0)
+                || i == tile.selected
+                || !tile.choices.iter().enumerate().any(|(j, other)| {
+                    other.bytes.len() <= c.bytes.len()
+                        && other.ns <= c.ns
+                        && (other.bytes.len(), other.ns, j) < (c.bytes.len(), c.ns, i)
+                })
         })
-        .min_by_key(|(_, c)| c.ns)
-        .map(|(i, _)| i);
-    let mut choices = Vec::new();
-    for (i, c) in tile.choices.into_iter().enumerate() {
-        if i == tile.selected || Some(i) == fastest || Some(i) == compact || (retained && i == 0) {
-            if i == tile.selected {
-                tile.selected = choices.len()
-            }
-            choices.push(c)
-        }
-    }
-    tile.choices = choices;
+        .collect();
+    tile.selected = keep[..tile.selected].iter().filter(|&&k| k).count();
+    let mut flags = keep.into_iter();
+    tile.choices.retain(|_| flags.next().unwrap_or(false));
     tile
 }
+
 impl Layout {
     fn cost(&self) -> u128 {
         self.pieces
@@ -136,31 +128,45 @@ impl Layout {
             .map(|p| u128::from(p.weight) * u128::from(p.tile.chosen().ns))
             .sum()
     }
+
+    // Price every faster alternative from the current choice. A successful
+    // upgrade invalidates its old offers. Other tiles retain their prices.
     fn spend(&mut self, cap: usize) {
-        let mut upgrades = vec![];
-        for (i, p) in self.pieces.iter().enumerate() {
+        if self.bytes >= cap {
+            return;
+        }
+        let mut offers = std::collections::BinaryHeap::new();
+        let prices = |i: usize, p: &Piece| {
+            let from = p.tile.selected;
             let old = p.tile.chosen();
+            let mut edges = Vec::new();
             for (j, c) in p.tile.choices.iter().enumerate() {
-                if p.weight > 0 && c.ns < old.ns && c.bytes.len() > old.bytes.len() {
-                    let gain = (old.ns - c.ns) as f64 * p.weight as f64
-                        / (c.bytes.len() - old.bytes.len()) as f64;
-                    upgrades.push((gain, i, j));
+                if c.ns < old.ns && c.bytes.len() > old.bytes.len() {
+                    // At most 257 u32 weights and u64 nanoseconds. Twenty
+                    // fractional bits resolve a one-ns gain across a MiB.
+                    let gain = u128::from(old.ns - c.ns) * u128::from(p.weight.max(1));
+                    let score = (gain << 20) / (c.bytes.len() - old.bytes.len()) as u128;
+                    edges.push((p.weight > 0, score, i, from, j));
                 }
             }
+            edges
+        };
+        for (i, p) in self.pieces.iter().enumerate() {
+            offers.extend(prices(i, p));
         }
-        upgrades.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut upgraded = vec![false; self.pieces.len()];
-        for (_, i, j) in upgrades {
-            if upgraded[i] {
+        while let Some((_, _, i, from, j)) = offers.pop() {
+            let p = &mut self.pieces[i];
+            if p.tile.selected != from {
                 continue;
             }
-            let t = &mut self.pieces[i].tile;
-            let next = &t.choices[j];
-            let bytes = self.bytes - t.chosen().bytes.len() + next.bytes.len();
-            if next.ns < t.chosen().ns && bytes <= cap {
-                upgraded[i] = true;
-                t.selected = j;
-                self.bytes = bytes;
+            let extra = p.tile.choices[j].bytes.len() - p.tile.chosen().bytes.len();
+            if extra <= cap - self.bytes {
+                p.tile.selected = j;
+                self.bytes += extra;
+                if self.bytes == cap {
+                    break;
+                }
+                offers.extend(prices(i, p));
             }
         }
     }
@@ -199,17 +205,23 @@ impl Layout {
 // Probe high-byte entropy in each stream for abrupt distribution
 // changes. Only actual encoded sizes and verified timings decide acceptance.
 fn boundaries(w: &Profile, s: &Sealed, input: &Input, stride: usize) -> Vec<usize> {
-    let mut ends = vec![s.tokens];
+    // Requested windows take precedence. Do not let optional entropy
+    // splits crowd them out of the shared index or the file budget.
     if !w.requests.is_empty() {
+        let mut ends = vec![0];
         let mut pos = 0;
         for r in &s.streams[0].records {
             pos += r.raw / stride;
             ends.push(pos);
         }
+        for r in &w.requests {
+            ends.extend([r.start, r.end])
+        }
+        ends.sort_unstable();
+        ends.dedup();
+        return ends;
     }
-    for r in &w.requests {
-        ends.extend([r.start, r.end])
-    }
+    let mut ends = vec![s.tokens];
     let max = TILE / stride;
     let step = 16.max(s.tokens.div_ceil(512));
     let mut votes = vec![0usize; s.tokens / step];
@@ -346,7 +358,7 @@ fn replay(layout: &Layout, g: &Geometry, source: bool) -> Fallible<u128> {
     }
     Ok(start.elapsed().as_nanos().max(1))
 }
-fn guard_ratios(source: &Layout, alt: &Layout, g: &Geometry) -> Fallible<(f64, f64)> {
+fn guard_ratios(source: &Layout, alt: Option<&Layout>, g: &Geometry) -> Fallible<[f64; 3]> {
     // Rotate through all permutations so each plan precedes and follows
     // the others equally often. Warm each before collecting samples.
     const ORDER: [[usize; 3]; 6] = [
@@ -360,26 +372,28 @@ fn guard_ratios(source: &Layout, alt: &Layout, g: &Geometry) -> Fallible<(f64, f
     let pass = |i| match i {
         0 => replay(source, g, true),
         1 => replay(source, g, false),
-        _ => replay(alt, g, false),
+        _ => replay(alt.unwrap_or(source), g, false),
     };
-    for i in 0..3 {
+    for i in 0..if alt.is_some() { 3 } else { 2 } {
         pass(i)?;
     }
-    let mut ratios = [[0.0; 12]; 2];
+    let mut ratios = [[0.0; 12]; 3];
     for (i, order) in ORDER.iter().cycle().take(12).enumerate() {
         let mut times = [0; 3];
         for &k in order {
-            times[k] = pass(k)?
+            if k != 2 || alt.is_some() {
+                times[k] = pass(k)?
+            }
         }
+        ratios[2][i] = times[2] as f64 / times[1] as f64;
         for k in 0..2 {
             ratios[k][i] = times[k + 1] as f64 / times[0] as f64
         }
     }
-    let [fixed, adaptive] = ratios.map(|mut r| {
+    Ok(ratios.map(|mut r| {
         r.sort_by(f64::total_cmp);
         (r[5] + r[6]) * 0.5
-    });
-    Ok((fixed, adaptive))
+    }))
 }
 pub(super) fn run(
     s: &Sealed,
@@ -478,48 +492,72 @@ pub(super) fn run(
     if let Some(a) = &mut alt {
         a.spend(cap)
     }
-    let ratios = match alt.as_ref() {
-        Some(a) if !w.requests.is_empty() => Some(guard_ratios(&selected, a, g)?),
-        _ => None,
-    };
-    let mut guard_met = ratios.map_or_else(
-        || selected.full() * 100 <= original_full * 103,
-        |(r, _)| r <= 1.03,
-    );
-    if original_bytes <= cap && (!guard_met || selected.cost() >= original_cost) {
+    // Filtering the rotations to two entries still balances first position.
+    let replay = guard_ratios(&selected, alt.as_ref(), g)?;
+    let ratios = alt.as_ref().map(|_| replay);
+    let fixed_ok = replay[0] <= 1.03;
+    let mut guard_met = fixed_ok;
+    let mut source_kept = false;
+    if original_bytes <= cap
+        && (!fixed_ok
+            || (selected.cost(), selected.full(), selected.bytes)
+                >= (original_cost, original_full, original_bytes))
+    {
         for p in &mut selected.pieces {
             p.tile.selected = 0
         }
         selected.bytes = original_bytes;
         guard_met = true;
+        source_kept = true;
     }
-    if let Some(a) = alt {
+    let mut rejected = false;
+    if let (Some(a), Some(r)) = (alt, ratios) {
+        // The adaptive candidate must also protect a feasible faster
+        // fixed plan under the same cap. Compare paired passes directly.
         let alt_ok =
-            ratios.map_or_else(|| a.full() * 100 <= original_full * 103, |(_, r)| r <= 1.03);
-        if selected.bytes > cap
-            || (!alt_ok, a.cost(), a.bytes) < (!guard_met, selected.cost(), selected.bytes)
-        {
+            r[1] <= 1.03 && (source_kept || selected.bytes > cap || !fixed_ok || r[2] <= 1.03);
+        let preferred = if w.requests.is_empty() {
+            if source_kept { r[1] < 1.0 } else { r[2] < 1.0 }
+        } else {
+            (a.cost(), a.bytes) < (selected.cost(), selected.bytes)
+        };
+        if selected.bytes > cap || (alt_ok && !guard_met) || (alt_ok == guard_met && preferred) {
             selected = a;
             guard_met = alt_ok;
+            source_kept = false;
+        } else {
+            rejected = !alt_ok;
         }
     }
     if selected.bytes > cap {
         return Err("no feasible layout".into());
     }
+    let adaptive_selected = !selected.pieces[0].retained;
     let decision = if !guard_met {
         "byte_ceiling_overrides_guard"
-    } else if !selected.pieces[0].retained {
+    } else if adaptive_selected {
         "adaptive"
+    } else if source_kept {
+        if fixed_ok {
+            "source_preferred"
+        } else {
+            "source_full_guard"
+        }
+    } else if rejected {
+        "fixed_full_replay_guard"
     } else if incremental {
         "fixed_incremental"
     } else if adaptive_min.is_none() {
         "fixed_no_distinct_feasible_cuts"
     } else if adaptive_min.is_some_and(|n| n > cap) {
         "fixed_byte_ceiling"
-    } else if ratios.is_some_and(|(_, r)| r > 1.03) {
-        "fixed_full_replay_guard"
     } else {
         "fixed_layout_preferred"
+    };
+    let selected_vs_source = if source_kept {
+        Some(1.0)
+    } else {
+        Some(replay[usize::from(adaptive_selected)])
     };
     let after = metrics(&selected, &w, stride, false);
     let planning = clock.elapsed().as_nanos();
@@ -529,7 +567,10 @@ pub(super) fn run(
         "smallest_tested_bytes":minimum,"budget_bytes":cap,"selected_bytes":selected.bytes,
         "tiles":selected.pieces.len(),"unchanged_tiles":selected.pieces.iter().filter(|p|p.retained&&p.tile.selected==0).count(),
         "streams":s.streams.len(),"weighted_tile_ns":selected.cost().to_string(),"input_weighted_tile_ns":original_cost.to_string(),
-        "estimated_full_guard_met":guard_met,"fixed_candidate_full_replay_ratio":ratios.map(|r|r.0),"adaptive_full_replay_ratio":ratios.map(|r|r.1),
+        "estimated_full_guard_met":guard_met,"fixed_candidate_full_replay_ratio":replay[0],"adaptive_full_replay_ratio":ratios.map(|r|r[1]),
+        "adaptive_vs_fixed_replay_ratio":ratios.map(|r|r[2]),"selected_full_ratio":selected_vs_source,
+        "selected_layout":if source_kept{"source"}else if adaptive_selected{"adaptive"}else{"fixed"},
+        "guard_method":"paired_replay","adaptive_guard_rejected":rejected,
         "incremental":incremental,"untried_raw_bytes":skipped,"untried_tiles":skipped_tiles,
         "raw_bytes":s.size*s.streams.len(),"reused_payload_bytes":selected.pieces.iter().filter(|p|p.retained&&p.tile.selected==0).map(|p|p.tile.chosen().bytes.len()).sum::<usize>(),
         "layout_decision":decision,"adaptive":!selected.pieces[0].retained});
@@ -609,6 +650,53 @@ fn metrics(layout: &Layout, w: &Profile, stride: usize, original: bool) -> Value
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn example(weight: u64) -> Piece {
+        let choices = [(100, 100), (102, 80), (110, 10)]
+            .into_iter()
+            .map(|(len, ns)| Choice {
+                bytes: vec![1; len],
+                ns,
+            })
+            .collect();
+        Piece {
+            stream: 0,
+            rows: 0..1,
+            weight,
+            retained: true,
+            tile: TilePlan {
+                raw: 128,
+                hash: [0; 32],
+                selected: 0,
+                choices,
+            },
+        }
+    }
+    #[test]
+    fn upgrades_reprice_and_spend_only_available_bytes() {
+        for (cap, bytes, ns) in [
+            (100, 100, 100),
+            (102, 102, 80),
+            (109, 102, 80),
+            (110, 110, 10),
+        ] {
+            let mut a = Layout {
+                bytes: 100,
+                pieces: vec![example(1)],
+            };
+            a.spend(cap);
+            assert_eq!((a.bytes, a.full()), (bytes, ns));
+        }
+    }
+    #[test]
+    fn upgrades_spend_surplus_on_unrequested_tiles_last() {
+        let mut a = Layout {
+            bytes: 200,
+            pieces: vec![example(0), example(1)],
+        };
+        a.spend(212);
+        assert_eq!(a.cost(), 10);
+        assert_eq!(a.full(), 90);
+    }
     #[test]
     fn compact_upgrade_survives_when_fastest_is_over_budget() {
         let choice = |tag, len, ns| Choice {

@@ -2,7 +2,7 @@
 
 All notable changes to QATQ are recorded here.
 
-## Unreleased
+## 0.9.2 - Unreleased
 
 ### Added
 

@@ -1,0 +1,28 @@
+capture cap% seed budget old_B new_B layout decision amplification plan_ms(old/new)
+phi-bf16-README.md 0 9211 14524010 14524010 14524010 source source_preferred 16.0 850.36/1910.33
+phi-bf16-README.md 2 9211 14814490 14812545 14812676 adaptive adaptive 1.0 780.15/2358.27
+phi-f16-README.md 0 9211 18122284 18122284 18122284 source source_preferred 16.0 412.95/1278.84
+phi-f16-README.md 2 9211 18484729 18479874 18484516 adaptive adaptive 1.0 439.28/1512.62
+qwen-bf16-README.md 0 9211 1367279 1367279 1367279 source source_preferred 16.0 100.32/215.34
+qwen-bf16-README.md 2 9211 1394624 1392074 1394218 fixed fixed_full_replay_guard 16.0 86.22/241.28
+qwen-f16-README.md 0 9211 1720510 1720510 1720510 source source_preferred 16.0 61.08/155.12
+qwen-f16-README.md 2 9211 1754920 1754609 1754769 adaptive adaptive 1.0 57.16/181.50
+qwen-f16-README.md 2 9212 1754920 1753777 1753914 adaptive adaptive 1.0 63.00/183.57
+qwen-f16-README.md 0 9212 1720510 1720510 1720510 source source_preferred 16.0 61.46/162.43
+qwen-bf16-README.md 2 9212 1394624 1392000 1393856 fixed fixed_full_replay_guard 16.0 88.08/236.76
+qwen-bf16-README.md 0 9212 1367279 1367279 1367279 source source_preferred 16.0 91.75/212.63
+phi-f16-README.md 2 9212 18484729 18484332 18484701 adaptive adaptive 1.0 520.02/1948.90
+phi-f16-README.md 0 9212 18122284 18122284 18122284 source source_preferred 16.0 498.38/1526.29
+phi-bf16-README.md 2 9212 14814490 14814315 14813752 adaptive adaptive 1.0 823.50/3063.69
+phi-bf16-README.md 0 9212 14524010 14524010 14524010 source source_preferred 16.0 675.27/2013.03
+capture cap% pairs full_ms(old/new) paired savings % median[Q1,Q3] for full, profile, shifted profile, prefix
+phi-bf16-README.md 0 40 21.033/21.107 -0.05[-1.16,+1.20] -0.18[-0.95,+0.72] +0.15[-1.30,+1.39] -0.23[-0.95,+0.75]
+phi-bf16-README.md 2 40 23.433/23.477 -0.16[-3.32,+2.19] +82.28[+81.96,+82.65] +4.58[+3.37,+5.45] +93.85[+93.59,+93.99]
+phi-f16-README.md 0 40 23.072/23.383 +0.35[-2.43,+4.42] -0.24[-5.29,+1.07] +0.25[-1.23,+1.46] -0.30[-5.22,+1.27]
+phi-f16-README.md 2 40 22.455/21.873 -0.17[-2.12,+2.87] +82.96[+82.74,+83.24] +3.32[-0.63,+4.99] +94.60[+94.46,+94.70]
+qwen-bf16-README.md 0 40 2.186/2.197 +1.48[-3.33,+4.47] -0.08[-2.50,+4.54] +0.07[-2.98,+1.82] +0.01[-2.78,+4.69]
+  full tail pairs 240 p95 ms old/new 3.180/3.427 p95 savings % -7.75 paired median and IQR -1.16[-6.26,+3.63]
+qwen-bf16-README.md 2 40 2.104/2.093 -0.13[-3.00,+3.28] +0.32[-2.61,+2.53] +0.82[-2.24,+1.44] +0.59[-3.18,+2.82]
+  full tail pairs 240 p95 ms old/new 2.965/3.380 p95 savings % -13.98 paired median and IQR -0.86[-4.79,+2.88]
+qwen-f16-README.md 0 40 2.195/2.201 -0.33[-2.36,+2.05] -0.13[-1.52,+1.30] +0.35[-1.42,+2.26] -0.08[-1.46,+1.57]
+qwen-f16-README.md 2 40 2.121/2.148 -0.95[-3.44,+1.89] +81.17[+80.75,+81.52] +3.16[+1.36,+5.20] +93.02[+92.73,+93.23]

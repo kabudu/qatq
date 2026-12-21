@@ -8,6 +8,8 @@
 - [x] M5 Efficiency and break-even reporting
 - [x] M6 Paired benchmarks, adversarial tests, documentation and final review
 
+See the [review follow-up and equal-budget comparison](REVIEW_FIXES.md) for the current candidate. Earlier timings below compare different storage allowances and are historical experiments only.
+
 ## Scope and audit, 2026-12-21
 
 Access-driven compression block selection already appears in [US10585856B1](https://patents.google.com/patent/US10585856B1/en) (2020).
@@ -126,7 +128,7 @@ Warming by itself produced [18 adaptive decisions out of 30](warmed-repeat.txt) 
 | phi-f16 9202 | 16.449 | 2.738 | 20.676 | 20.170 | 414.053 | 118.388 |
 | phi-bf16 9202 | 15.916 | 2.766 | 20.124 | 20.046 | 655.444 | 112.846 |
 
-Final results supersede the earlier experiments above. All eight primary plans selected adaptive cuts. Mix savings ranged from 79.4 to 83.3%, shifted savings from 4.1 to 7.1%, and median full restore changes from 1.0% slower to 2.5% faster. Files grew 1.95 to 2.00%. Decoded amplification dropped from 16 to 1 for the targeted window. Sparse encoder input skipped remained 98.37 to 98.77%. Sparse wall time fell 63.6 to 82.7% under the different search scopes described above.
+These pre-review results supersede the earlier experiments above. All eight primary plans selected adaptive cuts. Mix savings ranged from 79.4 to 83.3%, shifted savings from 4.1 to 7.1%, and median full restore changes from 1.0% slower to 2.5% faster. Files grew 1.95 to 2.00%. Decoded amplification dropped from 16 to 1 for the targeted window. Sparse encoder input skipped remained 98.37 to 98.77%. Sparse wall time fell 63.6 to 82.7% under the different search scopes described above.
 
 The separate Qwen BF16 full test selected adaptive cuts. Median paired time rose 1.19%, and p95 rose from 2.117 to 2.166 ms (+2.3%). The independent repeat selected adaptive in 28 of 30 plans, with two fixed fallbacks. Use the reported decision and measure the saved file before deployment. Storage savings on natural captures remain below target. No default change is justified.
 
