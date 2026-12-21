@@ -83,3 +83,26 @@ One thread, Apple M4, rustc 1.97.0, release profile and rustc -O. Each seed repl
 For Qwen BF16 full-only variability, run tail.py three times (redirect each to a different JSONL file), then tail_summary.py on each and repeat.py for 30 more independent plans. Each tail run holds one new plan fixed, launches the identical full-only harness compiled against each revision for 240 shuffled groups and uses the fourth verified pass. Control is the new reader on old bytes. This is a separate warm-page diagnostic, without concurrent workload claims.
 
 [Run 1](tail.txt), [run 2](tail2.txt), [run 3](tail3.txt) selected fixed, adaptive, fixed respectively. Full median changes were 1.31% slower, 1.74% slower and 0.70% faster. p95 went from 3.72 to 3.52 ms, 3.03 to 2.75 ms and 2.23 to 2.31 ms. The last fixed plan exceeded a 3% regression at p95. No stable p95 improvement is established. In a separate [30-plan diagnostic](repeat.txt), 29 plans selected adaptive cuts. Check the report before adoption. Timing noise can lead to a fixed fallback even with the same profile.
+
+## Paired guard follow-up, f210ed6
+
+Neon challenged the frequency of fallback near the 3% guard, and requested an incompressible limit run, more corruption tests and dictionary lifecycle coverage. The revised planner takes the median of nine alternating full decode ratios for feasible adaptive window candidates and reports layout_decision. These passes include both hashes, excluding storage. The explicit decision lets callers see when a profile could not obtain a cut. The guard is an estimate, not an SLO.
+
+[Final paired results](paired.txt), [raw samples](paired.jsonl). Same commands as above with a fresh planning pass per seed. Absolute time in ms.
+
+| Capture and seed | Mix base | Mix planned | Full old | Full planned | Full optimise | Sparse optimise |
+|---|---:|---:|---:|---:|---:|---:|
+| phi-bf16 9201 | 15.974 | 2.774 | 20.082 | 20.008 | 693.416 | 112.320 |
+| phi-f16 9201 | 16.522 | 2.754 | 20.879 | 20.333 | 423.965 | 125.007 |
+| qwen-bf16 9201 | 1.523 | 0.314 | 2.049 | 2.092 | 82.854 | 19.906 |
+| qwen-f16 9201 | 1.628 | 0.300 | 2.166 | 2.119 | 56.099 | 20.368 |
+| qwen-f16 9202 | 1.599 | 0.293 | 2.126 | 2.098 | 55.718 | 20.481 |
+| qwen-bf16 9202 | 1.542 | 0.316 | 2.060 | 2.104 | 81.524 | 19.795 |
+| phi-f16 9202 | 16.617 | 2.785 | 20.840 | 20.439 | 429.203 | 115.733 |
+| phi-bf16 9202 | 16.447 | 2.889 | 20.744 | 20.869 | 815.397 | 123.944 |
+
+All eight paired plans were adaptive. Mixed time fell 79.5 to 83.3%, shifted time fell 3.5 to 7.8%, and median full time ranged from 0.9% slower to 3.0% faster. Decoded amplification fell from 16 to 1. Files grew 1.96 to 2.00%. Sparse repacking bypassed encoder trials for 98.37 to 98.77% of raw bytes. The narrower search took 63.2 to 84.4% less wall time than full optimisation.
+
+**Selection varies.** In a separate [repeat test](paired-repeat.txt) only 19 of 30 Qwen BF16 analyses selected adaptive cuts. The other 11 kept fixed boundaries because replay exceeded 1.03. A separate [240-pair test](paired-tail.txt) also kept fixed boundaries, with p95 of 3.40 ms versus 3.38 ms. Such fallbacks retain 16x amplification. No claim that replay stabilises selection or guarantees gains. Check the specific output on target hardware. Keep planning opt-in.
+
+[CLI checks](check.txt) cover receipts, damaged and truncated inputs, corrupted dictionaries, a valid workload with an incorrect file pin and absence of partial output. [Random input](random.txt) uses limits.py --random and [zero input](limits.txt) uses limits.py. Both exercised the maximum profile and file bounds. No fixed RSS guarantee. A 1,200-run development fuzz smoke test covered living checkpoints with a seeded window read. It is not an exhaustive security assessment.
