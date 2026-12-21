@@ -1,0 +1,3 @@
+CLI receipts, scope, payload isolation, malformed profiles and windows passed
+Header, middle payload and truncation failures left no output
+LP01 and experimental QD01 commitments match, damaged payload and dictionary rejected

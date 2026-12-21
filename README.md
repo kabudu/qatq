@@ -12,7 +12,7 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-c78a55?style=flat-square"></a>
   <img alt="Rust edition 2024" src="https://img.shields.io/badge/rust%20edition-2024-547182?style=flat-square">
   <img alt="MSRV 1.96" src="https://img.shields.io/badge/MSRV-1.96-8a8f90?style=flat-square">
-  <img alt="QATQ release 0.9.1" src="https://img.shields.io/badge/release-0.9.1-2a4e66?style=flat-square">
+  <img alt="QATQ release 0.9.2" src="https://img.shields.io/badge/release-0.9.2-2a4e66?style=flat-square">
 </p>
 
 # QATQ
@@ -37,6 +37,8 @@ or translate observed KV distortion into mathematical separation automatically.
 
 QATQ v0.9.1 adds opt-in [restore-aware LP01 optimisation and exact content comparison](docs/CHECKPOINT_V0_9.md#restore-aware-planning-v091).
 
+QATQ v0.9.2 adds [offline workload planning, verified windows, incremental repacking and receipts](docs/WORKLOAD_PLANNING.md).
+
 [Get started](docs/START_HERE.md#get-started) · [How-to guides](docs/START_HERE.md#how-to-guides) · [Choosing a strategy](docs/START_HERE.md#choosing-a-strategy) · [Reference](docs/START_HERE.md#reference) · [Research and engineering](docs/START_HERE.md#research-and-engineering)
 
 For one tensor, use the exact compression example below. For a KV checkpoint,
@@ -46,17 +48,17 @@ add `--compat 0.8` to `qatq save`.
 
 ## Install
 
-Install all production CLIs from the v0.9.1 GitHub release:
+Install all production CLIs from the v0.9.2 GitHub release:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/kabudu/qatq/releases/download/v0.9.1/qatq-installer.sh | sh
+  https://github.com/kabudu/qatq/releases/download/v0.9.2/qatq-installer.sh | sh
 ```
 
 On Windows:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/kabudu/qatq/releases/download/v0.9.1/qatq-installer.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/kabudu/qatq/releases/download/v0.9.2/qatq-installer.ps1 | iex"
 ```
 
 Or build the codec from source:

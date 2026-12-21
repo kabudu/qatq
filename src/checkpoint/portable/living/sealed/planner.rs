@@ -2,6 +2,8 @@
 use super::*;
 use serde_json::{Value, json};
 use std::time::Instant;
+mod receipt;
+mod workload;
 const LIMIT: usize = 64 << 20;
 type Prepared = zstd::dict::DecoderDictionary<'static>;
 const DICT: usize = 8192;
@@ -85,7 +87,6 @@ impl TilePlan {
         prepared: Option<&Prepared>,
         plane_context: &mut zstd::zstd_safe::CCtx<'static>,
     ) -> Fallible<Self> {
-        let hash: [u8; 32] = Sha256::digest(raw).into();
         if !(2..=raw.len() + 1).contains(&original.len()) {
             return Err("invalid original".into());
         }
@@ -102,6 +103,15 @@ impl TilePlan {
             encoded.extend(encoder.compress(&split).map_err(err)?);
             variants.push(encoded);
         }
+        Self::measure_variants::<5>(raw, g, prepared, variants)
+    }
+    fn measure_variants<const N: usize>(
+        raw: &[u8],
+        g: &Geometry,
+        prepared: Option<&Prepared>,
+        variants: Vec<Vec<u8>>,
+    ) -> Fallible<Self> {
+        let hash: [u8; 32] = Sha256::digest(raw).into();
         let mut choices = Vec::<Choice>::new();
         let mut context = None;
         let mut restored = Vec::with_capacity(raw.len());
@@ -109,7 +119,7 @@ impl TilePlan {
             if bytes.len() > raw.len() + 1 || choices.iter().any(|c| c.bytes == bytes) {
                 continue;
             }
-            let mut samples = [0; 5];
+            let mut samples = [0; N];
             for ns in &mut samples {
                 let start = Instant::now();
                 std::hint::black_box(tile_digest(&bytes));
@@ -124,7 +134,7 @@ impl TilePlan {
             samples.sort_unstable();
             choices.push(Choice {
                 bytes,
-                ns: samples[2],
+                ns: samples[N / 2],
             });
         }
         let selected = choices
@@ -452,8 +462,12 @@ impl Sealed {
     }
 }
 
-pub const HELP:&str="qatq analyze LP01 --pin PIN
-qatq optimize LP01 NEW --pin PIN [--max-size-overhead 2%]
+pub const HELP:&str="qatq window LP01 NEW --pin PIN --stream I --start TOKEN --end EXCLUSIVE
+qatq analyze LP01 --pin PIN [--max-size-overhead 2%] [--efficiency] [--workload FILE [--incremental]]
+qatq optimize LP01 NEW --pin PIN [--max-size-overhead 2%] [--efficiency] [--workload FILE [--incremental]]
+qatq identity FILE --pin PIN [--receipt NEW] [--stream I --start A --end B]
+qatq equivalent --proof RECEIPT RECEIPT --pin RECEIPT_PIN --other-pin RECEIPT_PIN
+Proof compares prior commitments only. Repeat the same window options for range receipts.
 qatq equivalent LEFT RIGHT --pin LEFT_PIN --other-pin RIGHT_PIN
 qatq dictionary train LP01 NEW_DICT --pin PIN
 qatq save RAW NEW --geometry GEOMETRY.json --optimize restore
@@ -476,7 +490,7 @@ pub fn run(args: &[String]) -> Fallible<()> {
             paths.push(x);
             continue;
         }
-        let v = if x == "--json" {
+        let v = if matches!(x, "--json" | "--incremental" | "--proof" | "--efficiency") {
             ""
         } else {
             it.next()
@@ -495,6 +509,27 @@ pub fn run(args: &[String]) -> Fallible<()> {
         Ok(())
     };
     let result = match (cmd, paths.as_slice()) {
+        ("identity", [source]) => receipt::create(source, &mut opts)?,
+        ("equivalent", [a, b]) if opts.remove("--proof").is_some() => {
+            receipt::compare(a, b, &mut opts)?
+        }
+        ("window", [source, out]) => {
+            let pin = opts.remove("--pin").ok_or("supply trusted --pin")?;
+            let mut number = |key: &str| {
+                opts.remove(key)
+                    .and_then(|x| x.parse::<usize>().ok())
+                    .ok_or_else(|| format!("expected integer {key}"))
+            };
+            let (i, a, b) = (number("--stream")?, number("--start")?, number("--end")?);
+            check(&opts)?;
+            let s = Sealed::open(Path::new(source), pin)?;
+            let raw = s.read_window(i, a..b)?;
+            write_staged(Path::new(out), false, |f| {
+                f.write_all(&raw).map_err(err)?;
+                f.sync_all().map_err(err)
+            })?;
+            json!({"bytes":raw.len()})
+        }
         ("dictionary", ["train", source, out]) => {
             let pin = opts.remove("--pin").ok_or("supply trusted --pin")?;
             check(&opts)?;
@@ -529,6 +564,25 @@ pub fn run(args: &[String]) -> Fallible<()> {
                 .unwrap_or(p)
                 .parse::<usize>()
                 .map_err(|_| "expected integer percent")?;
+            if cmd != "save"
+                && (opts.contains_key("--workload") || opts.contains_key("--efficiency"))
+            {
+                let pin = opts.remove("--pin").ok_or("supply trusted --pin")?;
+                opts.remove("--efficiency");
+                let profile = opts.remove("--workload").map(Path::new);
+                let incremental = opts.remove("--incremental").is_some();
+                check(&opts)?;
+                let s = Sealed::open(Path::new(source), pin)?;
+                let report = workload::run(
+                    &s,
+                    paths.get(1).map(Path::new),
+                    profile,
+                    percent,
+                    incremental,
+                )?;
+                println!("{report}");
+                return Ok(());
+            }
             let d = if let Some(path) = opts.remove("--dictionary") {
                 let pin = opts
                     .remove("--dictionary-pin")

@@ -1,0 +1,10 @@
+0 source same pin True
+reader_file new_new median/p95 ms 2.116 2.816
+reader_file new_old median/p95 ms 2.119 2.701
+reader_file old_new median/p95 ms 2.108 2.788
+reader_file old_old median/p95 ms 2.102 2.718
+2 fixed same pin False
+reader_file new_new median/p95 ms 2.035 2.213
+reader_file new_old median/p95 ms 2.018 2.244
+reader_file old_new median/p95 ms 2.031 2.229
+reader_file old_old median/p95 ms 2.022 2.271

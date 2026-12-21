@@ -757,3 +757,36 @@ fn sealed_mixed_plane_and_raw_tiles_stage_until_final_hash() {
         }
     }
 }
+
+#[test]
+fn every_window_matches_original_with_an_uneven_final_record() {
+    let dir = Temp::new();
+    let store = dir.store("s");
+    let g = shape();
+    let streams: Vec<Vec<u8>> = (0..4)
+        .map(|i| (0..19 * 8).map(|x| (x + i * 17) as u8).collect())
+        .collect();
+    let refs: Vec<_> = streams.iter().map(Vec::as_slice).collect();
+    let commit = store.append(None, &g, &refs, 4).unwrap();
+    let path = dir.0.join("file");
+    let pin = store.snapshot(&commit.pin).unwrap().seal(&path).unwrap();
+    let s = Sealed::open(&path, &pin).unwrap();
+    for (i, bytes) in streams.iter().enumerate() {
+        for start in 0..19 {
+            for end in start + 1..=19 {
+                assert_eq!(
+                    s.read_window(i, start..end).unwrap(),
+                    bytes[start * 8..end * 8]
+                );
+            }
+        }
+    }
+    for (i, r) in [
+        (4, 0..1),
+        (0, 1..1),
+        (0, 19..usize::MAX),
+        (usize::MAX, 0..1),
+    ] {
+        assert!(s.read_window(i, r).is_err());
+    }
+}

@@ -69,7 +69,7 @@ fn run(_recovery: &mut Option<(String, String)>) -> Result<(), String> {
     match args.get(1).map(String::as_str) {
         Some(cmd @ ("compress" | "decompress")) => simple::run(cmd, &args[2..]),
         #[cfg(feature = "checkpoint")]
-        Some("analyze" | "optimize" | "equivalent" | "dictionary") => {
+        Some("window" | "identity" | "analyze" | "optimize" | "equivalent" | "dictionary") => {
             qatq::checkpoint::portable::living::planner::run(&args[1..])
         }
         #[cfg(feature = "checkpoint")]

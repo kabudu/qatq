@@ -1,0 +1,6 @@
+adaptive False decode amplification 16.0
+old ns median 2352083.0 p95 3384481
+control ns median 2403687.5 p95 3401538
+next ns median 2371896.0 p95 3401204
+vs old median paired time saved % -1.16
+vs control median paired time saved % 0.3

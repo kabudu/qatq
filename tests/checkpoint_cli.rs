@@ -3020,6 +3020,21 @@ fn planner_dictionary_and_atomic_output() {
         .filter(|n| *n > 0)
         .map(|n| dict_len / n + 1);
     assert_eq!(r["dictionary_break_even_files"], json!(threshold));
+    let receipt = read(&[
+        "identity",
+        "out",
+        "--pin",
+        op,
+        "--dictionary",
+        "dict",
+        "--receipt",
+        "dictionary.json",
+    ]);
+    assert_eq!(
+        receipt["content_id"],
+        read(&["identity", "in", "--pin", pin])["content_id"]
+    );
+    assert!(receipt["receipt_pin"].as_str().unwrap().starts_with("qr1:"));
     assert_eq!(r["format"], "QD01");
     assert_eq!(r["selected_bytes"], r["budget_bytes"]);
     assert_eq!(
@@ -3144,4 +3159,297 @@ fn planner_dictionary_and_atomic_output() {
             .to_string_lossy()
             .contains(".tmp."))
     );
+}
+
+#[test]
+fn offline_workload_and_scoped_receipts_are_fail_closed() {
+    let f = Fixture::new();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_qatq"))
+            .current_dir(&f.0)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let read = |args: &[&str]| -> Value { serde_json::from_str(&pass(run(args))).unwrap() };
+    let reject = |args: &[&str]| {
+        let n = fs::read_dir(&f.0).unwrap().count();
+        let output = run(args);
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{args:?}"
+        );
+        assert_eq!(fs::read_dir(&f.0).unwrap().count(), n);
+    };
+    f.put(
+        "shape",
+        json!({"identity":"a".repeat(64),"layers":[0],"heads":[0],"dtype":"F16","width":8})
+            .to_string(),
+    );
+    let raw: Vec<_> = (0..16 * 300 * 2).map(|x| x as u8).collect();
+    f.put("raw", &raw);
+    let saved = read(&[
+        "save",
+        "raw",
+        "base",
+        "--geometry",
+        "shape",
+        "--optimize",
+        "restore",
+    ]);
+    let p = saved["pin"].as_str().unwrap();
+    f.put(
+        "w",
+        json!({"full_weight":1,"requests":[{"stream":0,"start":7,"end":10,"weight":u32::MAX}]})
+            .to_string(),
+    );
+    let a = read(&[
+        "analyze",
+        "base",
+        "--pin",
+        p,
+        "--workload",
+        "w",
+        "--efficiency",
+        "--max-size-overhead",
+        "0%",
+    ]);
+    assert_eq!(a["selected_bytes"], a["smallest_tested_bytes"]);
+    assert!(a["efficiency"]["estimated_break_even_requests"].is_null());
+    let r = read(&[
+        "optimize",
+        "base",
+        "out",
+        "--pin",
+        p,
+        "--workload",
+        "w",
+        "--incremental",
+    ]);
+    assert_eq!(r["guard_method"], "paired_replay");
+    assert!(r["adaptive_full_replay_ratio"].is_null());
+    assert!(r["fixed_candidate_full_replay_ratio"].is_number());
+    let full = read(&[
+        "analyze",
+        "base",
+        "--pin",
+        p,
+        "--efficiency",
+        "--max-size-overhead",
+        "100%",
+    ]);
+    assert_eq!(full["guard_method"], "paired_replay");
+    assert!(full["adaptive_full_replay_ratio"].is_number());
+    assert_eq!(r["untried_tiles"], 5);
+    assert_eq!(r["untried_raw_bytes"], raw.len() - 16 * 128);
+    assert!(r["selected_bytes"].as_u64().unwrap() <= r["budget_bytes"].as_u64().unwrap());
+    let op = r["pin"].as_str().unwrap();
+    let a = read(&["identity", "base", "--pin", p, "--receipt", "a"]);
+    let b = read(&["identity", "out", "--pin", op, "--receipt", "b"]);
+    let (ap, bp) = (
+        a["receipt_pin"].as_str().unwrap(),
+        b["receipt_pin"].as_str().unwrap(),
+    );
+    assert!(ap.starts_with("qr1:"));
+    let proof = [
+        "equivalent",
+        "--proof",
+        "a",
+        "b",
+        "--pin",
+        ap,
+        "--other-pin",
+        bp,
+    ];
+    let eq = read(&proof);
+    assert_eq!(eq["committed_equivalent"], true);
+    assert_eq!(eq["payloads_checked"], false);
+    reject(&[
+        "equivalent",
+        "--proof",
+        "a",
+        "b",
+        "--pin",
+        p,
+        "--other-pin",
+        bp,
+    ]);
+    reject(&[
+        "equivalent",
+        "--proof",
+        "a",
+        "b",
+        "--pin",
+        ap,
+        "--other-pin",
+        bp,
+        "--stream",
+        "0",
+        "--start",
+        "0",
+        "--end",
+        "1",
+    ]);
+    let scoped = |path: &str, pin: &str, out: &str| {
+        read(&[
+            "identity",
+            path,
+            "--pin",
+            pin,
+            "--receipt",
+            out,
+            "--stream",
+            "1",
+            "--start",
+            "120",
+            "--end",
+            "260",
+        ])
+    };
+    let left = scoped("base", p, "left");
+    let right = scoped("out", op, "right");
+    let mut args = [
+        "equivalent",
+        "--proof",
+        "left",
+        "right",
+        "--pin",
+        left["receipt_pin"].as_str().unwrap(),
+        "--other-pin",
+        right["receipt_pin"].as_str().unwrap(),
+        "--stream",
+        "1",
+        "--start",
+        "120",
+        "--end",
+        "260",
+    ];
+    assert_eq!(read(&args)["committed_equivalent"], true);
+    args[13] = "261";
+    reject(&args);
+    reject(&[
+        "analyze",
+        "base",
+        "--pin",
+        p,
+        "--workload",
+        "w",
+        "--max-size-overhead",
+        "101%",
+    ]);
+    f.put("a", "{}");
+    reject(&proof);
+    reject(&["optimize", "base", "out", "--pin", p, "--workload", "w"]);
+    reject(&["optimize", "base", "bad", "--pin", p, "--incremental"]);
+    reject(&[
+        "optimize",
+        "base",
+        "bad",
+        "--pin",
+        p,
+        "--workload",
+        "w",
+        "--workload",
+        "w",
+    ]);
+    read(&[
+        "window", "out", "partial", "--pin", op, "--stream", "1", "--start", "120", "--end", "260",
+    ]);
+    assert_eq!(f.get("partial"), raw[16 * 420..16 * 560]);
+    let mut damaged = f.get("out");
+    *damaged.last_mut().unwrap() ^= 1;
+    f.put("damaged", damaged);
+    reject(&[
+        "window", "damaged", "bad", "--pin", op, "--stream", "1", "--start", "0", "--end", "300",
+    ]);
+    reject(&[
+        "optimize",
+        "damaged",
+        "bad",
+        "--pin",
+        op,
+        "--workload",
+        "w",
+        "--incremental",
+    ]);
+    reject(&["identity", "damaged", "--pin", op, "--receipt", "bad"]);
+    assert_eq!(
+        read(&["identity", "out", "--pin", op])["content_id"],
+        r["content_id"]
+    );
+}
+
+#[test]
+fn requested_cuts_survive_entropy_pressure_within_record_limit() {
+    let f = Fixture::new();
+    let read = |args: &[&str]| -> Value {
+        serde_json::from_str(&pass(
+            Command::new(env!("CARGO_BIN_EXE_qatq"))
+                .current_dir(&f.0)
+                .args(args)
+                .output()
+                .unwrap(),
+        ))
+        .unwrap()
+    };
+    let layers: Vec<_> = (0..32).collect();
+    f.put(
+        "shape",
+        json!({"identity":"a".repeat(64),"layers":layers,
+        "heads":[0],"width":1,"dtype":"F16"})
+        .to_string(),
+    );
+    let stream: Vec<_> = (0..47 * 8)
+        .flat_map(|block| (0u8..16).flat_map(move |v| [v, if block % 2 == 0 { 0 } else { v }]))
+        .collect();
+    f.put("raw", stream.repeat(64));
+    let base = read(&[
+        "save",
+        "raw",
+        "base",
+        "--geometry",
+        "shape",
+        "--optimize",
+        "restore",
+    ]);
+    assert_eq!(base["tiles"], 3008);
+    for n in [1, 17, 18] {
+        let requests: Vec<_> = (1..=n)
+            .map(|i| json!({"start":0,"end":if i==1 {8} else {8+i},"weight":9}))
+            .collect();
+        f.put(
+            "w",
+            json!({"full_weight":0,"requests":requests}).to_string(),
+        );
+        let r = read(&[
+            "analyze",
+            "base",
+            "--pin",
+            base["pin"].as_str().unwrap(),
+            "--workload",
+            "w",
+            "--max-size-overhead",
+            "100%",
+        ]);
+        // Each new endpoint adds 64 records. Exactly 17 fit.
+        let fits = n <= 17;
+        assert_eq!(r["adaptive_minimum_bytes"].is_number(), fits);
+        assert_eq!(r["adaptive_full_replay_ratio"].is_number(), fits);
+        assert_eq!(r["guard_method"], "paired_replay");
+        assert!(r["fixed_candidate_full_replay_ratio"].is_number());
+        if r["selected_layout"] == "source" {
+            assert_eq!(r["selected_full_ratio"], 1.0);
+            assert!(
+                r["layout_decision"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("source_")
+            );
+        } else if r["selected_layout"] == "adaptive" && n == 1 {
+            assert_eq!(
+                r["efficiency"]["selected"]["window_decode_amplification"],
+                1.0
+            );
+        }
+    }
 }

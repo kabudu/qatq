@@ -1,0 +1,8 @@
+phi-bf16 9201 True size saved -1.99 mixed 82.7 [82.6,82.9] shifted 5.2 [4.7,5.7] full 0.2 [-0.3,0.6] sparse 82.7 [81.4,82.9]
+phi-f16 9201 True size saved -2.00 mixed 83.3 [83.1,83.4] shifted 6.6 [6.4,7.2] full 2.2 [1.4,2.8] sparse 72.0 [71.9,72.3]
+qwen-bf16 9201 True size saved -1.96 mixed 79.6 [79.5,79.8] shifted 4.8 [3.0,6.3] full -0.7 [-2.1,0.3] sparse 75.9 [75.8,75.9]
+qwen-f16 9201 True size saved -1.95 mixed 81.7 [81.3,81.8] shifted 5.1 [3.3,5.7] full 2.5 [-0.0,3.4] sparse 63.6 [63.3,64.0]
+qwen-f16 9202 True size saved -1.96 mixed 81.7 [81.4,82.0] shifted 6.1 [5.0,7.0] full 2.0 [1.7,2.4] sparse 63.8 [61.9,64.1]
+qwen-bf16 9202 True size saved -1.96 mixed 79.4 [79.2,79.6] shifted 4.1 [3.2,5.7] full -1.0 [-2.0,1.1] sparse 75.8 [75.5,76.5]
+phi-f16 9202 True size saved -2.00 mixed 83.3 [83.3,83.4] shifted 7.1 [6.5,7.3] full 2.4 [2.1,3.2] sparse 71.4 [70.5,71.9]
+phi-bf16 9202 True size saved -1.99 mixed 82.6 [82.4,82.7] shifted 4.4 [4.1,5.1] full 0.0 [-0.5,0.8] sparse 82.7 [78.4,82.9]
