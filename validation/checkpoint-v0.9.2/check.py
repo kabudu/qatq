@@ -1,0 +1,54 @@
+"""Adversarial CLI lifecycle on an existing baseline and a repacked file."""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+q="target/release/qatq"
+d=Path("target/qwen-f16-README.md")
+src=d/"base"
+pin=(d/"base.pin").read_text()
+out=Path(sys.argv[1])
+other=json.loads(Path(sys.argv[2]).read_text())["pin"]
+
+def call(*args,fail=False):
+    before=set(tmp.iterdir())
+    r=subprocess.run([q,*args],capture_output=True)
+    if fail:
+        assert r.returncode>0 and not r.stdout and before==set(tmp.iterdir()),(args,r)
+    else:
+        assert r.returncode==0,r
+        return json.loads(r.stdout)
+
+with tempfile.TemporaryDirectory() as temp:
+    tmp=Path(temp)
+    bad=tmp/"bad"
+    data=bytearray(out.read_bytes())
+    data[-1]^=1
+    bad.write_bytes(data)
+    window=["--stream","47","--start","7","--end","164"]
+    for name,scope in [("full",[]),("part",window)]:
+        a,b=tmp/("a"+name),tmp/("b"+name)
+        left=call("identity",src,"--pin",pin,"--receipt",a,*scope)
+        right=call("identity",out,"--pin",other,"--receipt",b,*scope)
+        assert left["content_id"]==right["content_id"]
+        proof=["equivalent","--proof",a,b,"--pin",left["receipt_pin"],"--other-pin",right["receipt_pin"]]
+        assert call(*proof,*scope)["payloads_checked"] is False
+        call(*proof,*([] if scope else window),fail=True)
+        call(*proof,*scope,"--pin",pin,fail=True)
+        call("identity",bad,"--pin",other,"--receipt",tmp/"failure",*scope,fail=True)
+        call("identity",out,"--pin",other,"--receipt",b,*scope,fail=True)
+        b.write_bytes(a.read_bytes()+b" ")
+        call(*proof,*scope,fail=True)
+    assert call("identity",bad,"--pin",other,"--stream","0","--start","0","--end","8")["window"]["stream"]==0
+    call("window",bad,tmp/"failure","--pin",other,*window,fail=True)
+    call("window",out,tmp/"ok","--pin",other,*window)
+    assert (tmp/"ok").read_bytes()==(d/"raw").read_bytes()[-157*256:]
+    for end in ["7","6","165","-1","18446744073709551615"]:
+        call("window",out,tmp/"failure","--pin",other,*window[:-1],end,fail=True)
+    for profile in ["{}","0"*65537,'{"full_weight":0,"requests":[]}', '{"full_weight":1,"requests":[{"weight":1,"start":0,"end":165}]}','{"full_weight":1,"requests":[],"extra":0}']:
+        (tmp/"profile").write_text(profile)
+        call("optimize",src,tmp/"failure","--pin",pin,"--workload",tmp/"profile",fail=True)
+    call("optimize",src,tmp/"failure","--pin",other+"0","--workload",tmp/"profile",fail=True)
+    print("CLI receipts, scope, payload isolation, malformed profiles and windows passed")

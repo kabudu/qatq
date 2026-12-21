@@ -4,7 +4,7 @@
 - [x] M1 Offline weighted profile and verified token window reads
 - [x] M2 Adaptive shared LP01 boundaries under a global byte ceiling
 - [x] M3 Incremental optimization with exact verified payload reuse
-- [ ] M4 Trusted content receipts, range comparison and identity CLI
+- [x] M4 Trusted content receipts, range comparison and identity CLI
 - [ ] M5 Efficiency and break-even reporting
 - [ ] M6 Paired benchmarks, adversarial tests, documentation and final review
 
@@ -29,3 +29,5 @@ M1 Qwen F16 CLI verified 2,048 requested bytes and v0.9.1 equivalent accepted th
 M2 The Qwen F16 smoke test used the adaptive layout, stayed inside the 2% ceiling, restored the exact window and passed v0.9.1 equivalent. Candidates share cuts across streams. Estimated full time is a preference after enforcing size.
 
 M3 sparse.py targets the first eight tokens of stream zero. All other encoded payloads matched and v0.9.1 equivalent passed on all four captures. 98.37 to 98.77% of raw bytes bypassed encoding trials. This excludes verification, copying and sync. After Neon M2, entropy votes cover all streams, choices are trimmed, and source duplication removed. Upgrades only decrease projected full time. Report if the cap disqualifies a faster layout.
+
+M4 Added whole-file and scoped receipts. Neon challenged pin confusion and stale evidence. A qr1 prefix and distinct domain separate receipt pins. Comparison returns committed_equivalent and payloads_checked=false. Missing, swapped, expanded or altered scopes fail closed. A window is bound to total token count as well as geometry, stream and positions.

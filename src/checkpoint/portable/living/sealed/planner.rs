@@ -2,6 +2,7 @@
 use super::*;
 use serde_json::{Value, json};
 use std::time::Instant;
+mod receipt;
 mod workload;
 const LIMIT: usize = 64 << 20;
 type Prepared = zstd::dict::DecoderDictionary<'static>;
@@ -464,6 +465,9 @@ impl Sealed {
 pub const HELP:&str="qatq window LP01 NEW --pin PIN --stream I --start TOKEN --end EXCLUSIVE
 qatq analyze LP01 --pin PIN [--workload FILE [--incremental]]
 qatq optimize LP01 NEW --pin PIN [--max-size-overhead 2%] [--workload FILE [--incremental]]
+qatq identity FILE --pin PIN [--receipt NEW] [--stream I --start A --end B]
+qatq equivalent --proof RECEIPT RECEIPT --pin RECEIPT_PIN --other-pin RECEIPT_PIN
+Proof compares prior commitments only. Repeat the same window options for range receipts.
 qatq equivalent LEFT RIGHT --pin LEFT_PIN --other-pin RIGHT_PIN
 qatq dictionary train LP01 NEW_DICT --pin PIN
 qatq save RAW NEW --geometry GEOMETRY.json --optimize restore
@@ -486,7 +490,7 @@ pub fn run(args: &[String]) -> Fallible<()> {
             paths.push(x);
             continue;
         }
-        let v = if matches!(x, "--json" | "--incremental") {
+        let v = if matches!(x, "--json" | "--incremental" | "--proof") {
             ""
         } else {
             it.next()
@@ -505,6 +509,10 @@ pub fn run(args: &[String]) -> Fallible<()> {
         Ok(())
     };
     let result = match (cmd, paths.as_slice()) {
+        ("identity", [source]) => receipt::create(source, &mut opts)?,
+        ("equivalent", [a, b]) if opts.remove("--proof").is_some() => {
+            receipt::compare(a, b, &mut opts)?
+        }
         ("window", [source, out]) => {
             let pin = opts.remove("--pin").ok_or("supply trusted --pin")?;
             let mut number = |key: &str| {
