@@ -1,6 +1,6 @@
 # Offline checkpoint planning for v0.9.2
 
-Use the development build with the default checkpoint feature. Keep existing save settings unless you have a reason to repack. This workflow consumes a local JSON file. It never collects access traces, watches an inference process or schedules transfers.
+Use QATQ v0.9.2 or later with the default checkpoint feature. Keep existing save settings unless you have a reason to repack. This workflow consumes a local JSON file. It never collects access traces, watches an inference process or schedules transfers.
 
 ## Restore a frequently read token window
 
