@@ -37,6 +37,8 @@ or translate observed KV distortion into mathematical separation automatically.
 
 QATQ v0.9.1 adds opt-in [restore-aware LP01 optimisation and exact content comparison](docs/CHECKPOINT_V0_9.md#restore-aware-planning-v091).
 
+For the v0.9.2 development build, see [offline workload planning, verified windows, incremental repacking and receipts](docs/WORKLOAD_PLANNING.md).
+
 [Get started](docs/START_HERE.md#get-started) · [How-to guides](docs/START_HERE.md#how-to-guides) · [Choosing a strategy](docs/START_HERE.md#choosing-a-strategy) · [Reference](docs/START_HERE.md#reference) · [Research and engineering](docs/START_HERE.md#research-and-engineering)
 
 For one tensor, use the exact compression example below. For a KV checkpoint,

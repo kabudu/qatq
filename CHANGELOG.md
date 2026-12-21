@@ -4,6 +4,11 @@ All notable changes to QATQ are recorded here.
 
 ## Unreleased
 
+### Added
+
+- Add [opt-in offline LP01 planning](docs/WORKLOAD_PLANNING.md) with weighted token windows, adaptive shared boundaries, incremental payload reuse and efficiency reports. Existing save and optimize defaults stay unchanged.
+- Add verified token reads, whole and scoped identity receipts, and comparison of independently trusted prior commitments.
+
 ## 0.9.1 - 2026-12-20
 
 ### Added

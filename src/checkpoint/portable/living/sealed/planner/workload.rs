@@ -183,11 +183,19 @@ impl Layout {
 }
 
 // All streams must share row boundaries for old LP01 readers. Consider a
-// second complete layout, merging old cuts between requested endpoints.
+// second layout. Preserve existing cuts for window profiles so a new hot
+// window cannot increase decoded bytes for an unprofiled request.
 // Probe high-byte entropy in each stream for abrupt distribution
 // changes. Only actual encoded sizes and verified timings decide acceptance.
 fn boundaries(w: &Profile, s: &Sealed, input: &Input, stride: usize) -> Vec<usize> {
     let mut ends = vec![s.tokens];
+    if !w.requests.is_empty() {
+        let mut pos = 0;
+        for r in &s.streams[0].records {
+            pos += r.raw / stride;
+            ends.push(pos);
+        }
+    }
     for r in &w.requests {
         ends.extend([r.start, r.end])
     }

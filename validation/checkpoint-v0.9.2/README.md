@@ -33,3 +33,28 @@ M3 sparse.py targets the first eight tokens of stream zero. All other encoded pa
 M4 Added whole-file and scoped receipts. Neon challenged pin confusion and stale evidence. A qr1 prefix and distinct domain separate receipt pins. Comparison returns committed_equivalent and payloads_checked=false. Missing, swapped, expanded or altered scopes fail closed. A window is bound to total token count as well as geometry, stream and positions.
 
 M5 Efficiency compares weighted tile costs, payload bytes and decoded amplification. Neon flagged analysis-only cost and missing budget visibility. Break-even now requires publication and positive estimated savings. Caps disclose rejected shapes. After M3 review, copied incremental records use one verification timing sample instead of five and retain mandatory input and output verification. Wall time is benchmarked separately.
+
+## Early access-pattern challenge
+
+At 5dd49ae an eight-token hot prefix was fast but shifting the same request to tokens 80 through 87 required decoding the rest of a merged stream. Median time rose 16 to 27% in the first run. Preserve old cuts for window profiles. Full-only optimisation can still merge cuts. All timings below are local warm file tests.
+
+## Replay
+
+1. Use the v0.9.1 README prompts for Qwen2.5 0.5B and Phi-4 Mini in F16 and BF16. Follow validation/checkpoint-v0.9.1/replay.sh through prepare.py, using the v0.9.0 prompt files as that script specifies. Keep the four target/*-README.md/{raw,geometry} inputs and compare raw SHA-256 to probe.jsonl. Model files are not bundled.
+2. In a clean build directory from this checkout run the following from the repository root.
+
+```sh
+v=validation/checkpoint-v0.9.2
+bash "$v/base.sh"
+python3 "$v/probe.py"
+bash "$v/build.sh"
+python3 "$v/sparse.py"
+python3 "$v/limits.py"
+python3 "$v/heterogeneous.py"
+python3 "$v/run.py" >target/results.jsonl
+python3 "$v/summary.py" target/results.jsonl
+```
+
+The probe creates the v0.9.1 0% files used by run.py. Run in a private checkout with fresh target directories. To run check.py manually, pass the path of an optimised Qwen F16 file followed by the saved optimize JSON report. Keep pins private in real applications.
+
+One thread, Apple M4, rustc 1.97.0, release profile and rustc -O. Each seed replans from scratch at 2%. Each of 15 shuffled rounds launches three processes, discards the first pass then uses the median of three timed operations per process. Full measures opening the index and restoring every stream into preallocated memory against the real v0.9.1 reader. Since v0.9.1 lacks LP01 windows, compare both files with the same new reader for all window measures. Each request covers every stream with the index already open. The 9:1 mix is the weighted mean of separately timed prefix and full reads. Shifted is an unprofiled window starting at 80. Time excludes model inference, output comparison, file publication and offline optimisation. Every timed operation checks exact bytes outside timing. Sparse measures CLI wall time through verified publication, three pairs per seed versus v0.9.1 full optimisation, targeting just stream zero in the new optimiser. These operations have different search scopes. Summary shows median paired savings and interquartile range. Negative values mean slower or larger. No production traffic, cold I/O or tail claims.

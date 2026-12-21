@@ -41,6 +41,8 @@ Choose a strategy
   qatq recommend INPUT --layout layout.json
   qatq analyze LP01 --pin PIN
   qatq optimize LP01 NEW --pin PIN
+  qatq window --help
+  qatq identity --help
   qatq equivalent --help
   qatq dictionary --help
   qatq inspect FILE [--pin PIN]
