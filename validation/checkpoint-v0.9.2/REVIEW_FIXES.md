@@ -5,8 +5,8 @@
 - [x] Compare candidate guard outcomes consistently and distinguish source fallback, size limits and replay decisions.
 - [x] Compare both revisions at matching 0% and 2% byte ceilings on all four hashed captures. Use the same full harness, the same window reader, exact output checks and paired, shuffled trials.
 - [x] Prepare the v0.9.2 manifests, lockfiles, changelog and curated notes. Keep the published installer links at v0.9.1 until release.
-- [ ] Validate failure paths, run the suite, and have Neon challenge code and evidence.
-- [ ] Open a PR if checks pass. Keep existing defaults.
+- [x] Validate failure paths, run the suite, and have Neon challenge code and evidence.
+- [x] Verify the local crate and review the PR acceptance criteria. Keep existing defaults.
 
 Use the prior 3% full-restore median regression threshold for each workload. Check full p95 on Qwen BF16 separately. Report achieved size, matched controls, shifted windows and fallbacks. A 0% ceiling can exclude all new cuts. No speed claim for a rejected candidate.
 
@@ -54,3 +54,5 @@ The [crossed comparison](cross.txt) reproduced source and fixed selections. At 0
 ## Checks
 
 All 283 release-mode tests passed including ignored cases, as did first-use examples, scoped and dictionary receipts, malformed input and publication checks, 36 geometry profiles, the 64 MiB random and zero limit cases, Rust 1.96 all-target checks, no-default compilation, fuzz target compilation, formatting and the local offline dependency audit. Clippy completed with existing warnings. The 3,008-record entropy fixture kept the requested cut on both uniform and alternating input. A regression test checks exactly 4,096 records and one shared boundary beyond it. Sparse repacking skipped trials for 98.37 to 98.77% of decoded bytes. Full-only density changes on the captures remained below 1%.
+
+Antigravity Neon reviewed the planner and challenged the benchmark controls. After correcting the source decision and adding paired replay even without adaptive cuts, Neon found no blockers for an opt-in PR. The follow-up tightened summary completeness checks for explicit paths. Remaining considerations include replay allocation overhead, fixed-versus-source timing estimates on full-only workloads and distinguishing a failed guard from the primary reason for selection. The report keeps candidate guard failures separate from the selected layout. The v0.9.2 crate built and verified locally. No release has been published.

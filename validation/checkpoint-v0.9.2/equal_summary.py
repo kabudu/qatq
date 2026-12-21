@@ -7,8 +7,7 @@ import sys
 here = Path(__file__).parent
 rows = [json.loads(line) for line in Path(sys.argv[1] if len(sys.argv)>1 else here/"equal.jsonl").read_text().splitlines()]
 hashes = {r["capture"]: r["sha256"] for r in map(json.loads, (here/"probe.jsonl").read_text().splitlines())}
-if len(sys.argv)==1:
-    assert sorted((r["name"],r["percent"],r["seed"]) for r in rows) == sorted(
+assert sorted((r["name"],r["percent"],r["seed"]) for r in rows) == sorted(
         (n,p,s) for n in hashes for p in (0,2) for s in (9211,9212))
 
 def change(pairs, metric):
