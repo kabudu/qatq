@@ -86,7 +86,6 @@ impl TilePlan {
         prepared: Option<&Prepared>,
         plane_context: &mut zstd::zstd_safe::CCtx<'static>,
     ) -> Fallible<Self> {
-        let hash: [u8; 32] = Sha256::digest(raw).into();
         if !(2..=raw.len() + 1).contains(&original.len()) {
             return Err("invalid original".into());
         }
@@ -103,6 +102,15 @@ impl TilePlan {
             encoded.extend(encoder.compress(&split).map_err(err)?);
             variants.push(encoded);
         }
+        Self::measure_variants(raw, g, prepared, variants)
+    }
+    fn measure_variants(
+        raw: &[u8],
+        g: &Geometry,
+        prepared: Option<&Prepared>,
+        variants: Vec<Vec<u8>>,
+    ) -> Fallible<Self> {
+        let hash: [u8; 32] = Sha256::digest(raw).into();
         let mut choices = Vec::<Choice>::new();
         let mut context = None;
         let mut restored = Vec::with_capacity(raw.len());
@@ -454,8 +462,8 @@ impl Sealed {
 }
 
 pub const HELP:&str="qatq window LP01 NEW --pin PIN --stream I --start TOKEN --end EXCLUSIVE
-qatq analyze LP01 --pin PIN [--workload FILE]
-qatq optimize LP01 NEW --pin PIN [--max-size-overhead 2%] [--workload FILE]
+qatq analyze LP01 --pin PIN [--workload FILE [--incremental]]
+qatq optimize LP01 NEW --pin PIN [--max-size-overhead 2%] [--workload FILE [--incremental]]
 qatq equivalent LEFT RIGHT --pin LEFT_PIN --other-pin RIGHT_PIN
 qatq dictionary train LP01 NEW_DICT --pin PIN
 qatq save RAW NEW --geometry GEOMETRY.json --optimize restore
@@ -478,7 +486,7 @@ pub fn run(args: &[String]) -> Fallible<()> {
             paths.push(x);
             continue;
         }
-        let v = if x == "--json" {
+        let v = if matches!(x, "--json" | "--incremental") {
             ""
         } else {
             it.next()
@@ -552,10 +560,16 @@ pub fn run(args: &[String]) -> Fallible<()> {
                 && let Some(profile) = opts.remove("--workload")
             {
                 let pin = opts.remove("--pin").ok_or("supply trusted --pin")?;
+                let incremental = opts.remove("--incremental").is_some();
                 check(&opts)?;
                 let s = Sealed::open(Path::new(source), pin)?;
-                let report =
-                    workload::run(&s, paths.get(1).map(Path::new), Path::new(profile), percent)?;
+                let report = workload::run(
+                    &s,
+                    paths.get(1).map(Path::new),
+                    Path::new(profile),
+                    percent,
+                    incremental,
+                )?;
                 println!("{report}");
                 return Ok(());
             }

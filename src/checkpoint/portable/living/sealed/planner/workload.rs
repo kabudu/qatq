@@ -98,6 +98,26 @@ struct Layout {
     pieces: Vec<Piece>,
     bytes: usize,
 }
+// Limit buffered variants to the original, smallest and fastest per tile.
+fn trim(mut tile: TilePlan, retained: bool) -> TilePlan {
+    let fastest = tile
+        .choices
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, c)| c.ns)
+        .map(|(i, _)| i);
+    let mut choices = Vec::new();
+    for (i, c) in tile.choices.into_iter().enumerate() {
+        if i == tile.selected || Some(i) == fastest || (retained && i == 0) {
+            if i == tile.selected {
+                tile.selected = choices.len()
+            }
+            choices.push(c)
+        }
+    }
+    tile.choices = choices;
+    tile
+}
 impl Layout {
     fn cost(&self) -> u128 {
         self.pieces
@@ -164,7 +184,7 @@ impl Layout {
 
 // All streams must share row boundaries for old LP01 readers. Consider a
 // second complete layout, merging old cuts between requested endpoints.
-// Probe high-byte entropy on the first K stream for abrupt distribution
+// Probe high-byte entropy in each stream for abrupt distribution
 // changes. Only actual encoded sizes and verified timings decide acceptance.
 fn boundaries(w: &Profile, s: &Sealed, input: &Input, stride: usize) -> Vec<usize> {
     let mut ends = vec![s.tokens];
@@ -172,36 +192,43 @@ fn boundaries(w: &Profile, s: &Sealed, input: &Input, stride: usize) -> Vec<usiz
         ends.extend([r.start, r.end])
     }
     let max = TILE / stride;
-    let mut prior = None::<f64>;
-    let mut changes = Vec::new();
-    let sample: Vec<_> = input
-        .records
-        .iter()
-        .take(s.streams[0].records.len())
-        .flat_map(|(raw, _)| raw.iter().copied())
-        .collect();
     let step = 16.max(s.tokens.div_ceil(512));
-    for (i, block) in sample.chunks_exact(step * stride).enumerate() {
-        let mut counts = [0usize; 256];
-        for pair in block.chunks_exact(2) {
-            counts[pair[1] as usize] += 1
+    let mut votes = vec![0usize; s.tokens / step];
+    for stream in input.records.chunks_exact(s.streams[0].records.len()) {
+        let mut prior = None::<f64>;
+        let sample: Vec<_> = stream
+            .iter()
+            .flat_map(|(raw, _)| raw.iter().copied())
+            .collect();
+        for (i, block) in sample.chunks_exact(step * stride).enumerate() {
+            let mut counts = [0usize; 256];
+            for pair in block.chunks_exact(2) {
+                counts[pair[1] as usize] += 1
+            }
+            let entropy = counts
+                .into_iter()
+                .filter(|&x| x > 0)
+                .map(|x| {
+                    let p = x as f64 / (block.len() / 2) as f64;
+                    -p * p.log2()
+                })
+                .sum::<f64>();
+            if let Some(old) = prior
+                && (entropy - old).abs() > 1.5
+            {
+                votes[i] += 1
+            }
+            prior = Some(entropy);
         }
-        let entropy = counts
-            .into_iter()
-            .filter(|&x| x > 0)
-            .map(|x| {
-                let p = x as f64 / (block.len() / 2) as f64;
-                -p * p.log2()
-            })
-            .sum::<f64>();
-        if let Some(old) = prior
-            && (entropy - old).abs() > 1.5
-        {
-            changes.push(i * step)
-        }
-        prior = Some(entropy);
     }
-    ends.extend(changes);
+    // Only shared changes justify splitting every layer.
+    ends.extend(
+        votes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n >= s.streams.len().div_ceil(4))
+            .map(|(i, _)| i * step),
+    );
     ends.sort_unstable();
     ends.dedup();
     let mut cuts = vec![0];
@@ -259,7 +286,7 @@ fn adaptive(
                 stream,
                 weight: w.weight(stream, &rows),
                 rows,
-                tile,
+                tile: trim(tile, false),
                 retained: false,
             });
         }
@@ -281,6 +308,7 @@ pub(super) fn run(
     path: Option<&Path>,
     profile: &Path,
     percent: usize,
+    incremental: bool,
 ) -> Fallible<Value> {
     if percent > 100 {
         return Err("expected 0..100 percent".into());
@@ -293,7 +321,16 @@ pub(super) fn run(
     if meta > MAX_GEOMETRY {
         return Err("oversized geometry".into());
     }
-    let alternative = adaptive(s, &w, &input, meta, stride)?;
+    if incremental && w.requests.is_empty() {
+        return Err("incremental requires explicit windows".into());
+    }
+    let alternative = if incremental {
+        None
+    } else {
+        adaptive(s, &w, &input, meta, stride)?
+    };
+    let mut skipped = 0;
+    let mut skipped_tiles = 0;
     let mut h = identity(g, s.tokens)?;
     let mut context = zstd::zstd_safe::CCtx::try_create().ok_or("encoder allocation failed")?;
     let mut pieces = vec![];
@@ -308,13 +345,21 @@ pub(super) fn run(
         let rows = start..start + raw.len() / stride;
         start = rows.end;
         h.update(&raw);
-        let tile = TilePlan::measure(&raw, encoded, g, None, None, &mut context)?;
+        // LP01 has a common partition across all streams. Freeze it for
+        // incremental edits so an unrelated record never needs encoding.
+        let tile = if incremental && w.weight(stream, &rows) == u64::from(w.full_weight) {
+            skipped += raw.len();
+            skipped_tiles += 1;
+            TilePlan::measure_variants(&raw, g, None, vec![encoded])?
+        } else {
+            TilePlan::measure(&raw, encoded, g, None, None, &mut context)?
+        };
         bytes += ENTRY + tile.chosen().bytes.len();
         pieces.push(Piece {
             stream,
             weight: w.weight(stream, &rows),
             rows,
-            tile,
+            tile: trim(tile, true),
             retained: true,
         });
     }
@@ -332,51 +377,43 @@ pub(super) fn run(
         .sum::<u128>();
     let minimum = alternative.as_ref().map_or(bytes, |a| bytes.min(a.bytes));
     let cap = minimum + (minimum as u64 * percent as u64 / 100) as usize;
-    let mut source = Layout {
-        pieces: vec![],
-        bytes: 16 + meta,
-    };
-    for p in &fixed.pieces {
-        let old = &p.tile.choices[0];
-        source.bytes += ENTRY + old.bytes.len();
-        source.pieces.push(Piece {
-            stream: p.stream,
-            rows: p.rows.clone(),
-            weight: p.weight,
-            retained: true,
-            tile: TilePlan {
-                raw: p.tile.raw,
-                hash: p.tile.hash,
-                selected: 0,
-                choices: vec![Choice {
-                    bytes: old.bytes.clone(),
-                    ns: old.ns,
-                }],
-            },
-        });
-    }
-    let mut selected = None;
-    for mut candidate in [source, fixed].into_iter().chain(alternative) {
-        if candidate.bytes > cap {
-            continue;
+    let mut selected = fixed;
+    let original_bytes = 16
+        + meta
+        + selected
+            .pieces
+            .iter()
+            .map(|p| ENTRY + p.tile.choices[0].bytes.len())
+            .sum::<usize>();
+    selected.spend(cap);
+    if original_bytes <= cap
+        && (selected.full() * 100 > original_full * 103 || selected.cost() >= original_cost)
+    {
+        for p in &mut selected.pieces {
+            p.tile.selected = 0
         }
-        candidate.spend(cap);
-        // Prefer layouts meeting the estimated full-restore guard. The byte
-        // limit remains binding when every feasible candidate exceeds it.
+        selected.bytes = original_bytes;
+    }
+    // The byte limit is binding. Within it, prefer the full-time guard.
+    if let Some(mut alt) = alternative
+        && alt.bytes <= cap
+    {
+        alt.spend(cap);
         let rank = |a: &Layout| (a.full() * 100 > original_full * 103, a.cost(), a.bytes);
-        if selected
-            .as_ref()
-            .is_none_or(|old| rank(&candidate) < rank(old))
-        {
-            selected = Some(candidate);
+        if selected.bytes > cap || rank(&alt) < rank(&selected) {
+            selected = alt
         }
     }
-    let selected = selected.ok_or("no feasible layout")?;
+    if selected.bytes > cap {
+        return Err("no feasible layout".into());
+    }
     let mut report = json!({"format":"LP01","content_id":id,"input_bytes":input.bytes,
         "smallest_tested_bytes":minimum,"budget_bytes":cap,"selected_bytes":selected.bytes,
         "tiles":selected.pieces.len(),"unchanged_tiles":selected.pieces.iter().filter(|p|p.retained&&p.tile.selected==0).count(),
         "streams":s.streams.len(),"weighted_tile_ns":selected.cost().to_string(),"input_weighted_tile_ns":original_cost.to_string(),
         "estimated_full_guard_met":selected.full()*100<=original_full*103,
+        "incremental":incremental,"untried_raw_bytes":skipped,"untried_tiles":skipped_tiles,
+        "raw_bytes":s.size*s.streams.len(),"reused_payload_bytes":selected.pieces.iter().filter(|p|p.retained&&p.tile.selected==0).map(|p|p.tile.chosen().bytes.len()).sum::<usize>(),
         "adaptive":!selected.pieces[0].retained});
     if let Some(out) = path {
         report["pin"] = json!(selected.publish(g, out, &id)?)
