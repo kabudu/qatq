@@ -2,7 +2,7 @@
 
 - [x] M0 Audit and v0.9.1 feasibility probe
 - [x] M1 Offline weighted profile and verified token window reads
-- [ ] M2 Adaptive shared LP01 boundaries under a global byte ceiling
+- [x] M2 Adaptive shared LP01 boundaries under a global byte ceiling
 - [ ] M3 Incremental optimization with exact verified payload reuse
 - [ ] M4 Trusted content receipts, range comparison and identity CLI
 - [ ] M5 Efficiency and break-even reporting
@@ -25,3 +25,5 @@ Targets versus v0.9.1: 30% less weighted latency, 40% less narrow amplification,
 Neon M0 identified stale probe files, hot-timing bias and record pressure. Probe now requires fresh outputs. Identity already uses a validated fixed 64-character model ID. Measure a 9:1 first-eight vs full-stream mix across every K,V stream, plus independent full and shifted-window controls. Compare against the same verified reader using baseline bytes to isolate layout effects and against the old reader for full restores. No cold-cache claim.
 
 M1 Qwen F16 CLI verified 2,048 requested bytes and v0.9.1 equivalent accepted the new file. Neon challenged hot timing, multiple upgrades and full regressions. Apply one upgrade per tile and a full decode estimate guard in M2. A window validates only overlapping records.
+
+M2 The Qwen F16 smoke test used the adaptive layout, stayed inside the 2% ceiling, restored the exact window and passed v0.9.1 equivalent. Candidates share cuts across streams. Estimated full time is a preference after enforcing size.
