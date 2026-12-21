@@ -65,6 +65,7 @@ with tempfile.TemporaryDirectory() as temp:
     dictionary=tmp/"shared"
     dp=call("dictionary","train",src,dictionary,"--pin",pin)["dictionary_pin"]
     file=tmp/"qd"
+    call("optimize",src,file,"--pin",pin,"--dictionary",dictionary,"--dictionary-pin","0"*64,fail=True)
     result=call("optimize",src,file,"--pin",pin,"--dictionary",dictionary,"--dictionary-pin",dp,"--max-size-overhead","0%")
     qp=result["pin"]
     opts=["--pin",qp,"--dictionary",dictionary]

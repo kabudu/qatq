@@ -98,7 +98,7 @@ struct Layout {
     pieces: Vec<Piece>,
     bytes: usize,
 }
-// Limit buffered variants to the original, smallest and fastest per tile.
+// Limit buffered variants to the original, smallest, fastest and fastest compact candidate per tile.
 fn trim(mut tile: TilePlan, retained: bool) -> TilePlan {
     let fastest = tile
         .choices
@@ -106,9 +106,20 @@ fn trim(mut tile: TilePlan, retained: bool) -> TilePlan {
         .enumerate()
         .min_by_key(|(_, c)| c.ns)
         .map(|(i, _)| i);
+    // A raw record may be fastest but too costly. Keep a compressed
+    // alternative so the remaining allowance can still buy cheaper decode.
+    let compact = tile
+        .choices
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            c.bytes[0] != 0 && c.bytes.len() <= tile.chosen().bytes.len() + tile.raw / 32
+        })
+        .min_by_key(|(_, c)| c.ns)
+        .map(|(i, _)| i);
     let mut choices = Vec::new();
     for (i, c) in tile.choices.into_iter().enumerate() {
-        if i == tile.selected || Some(i) == fastest || (retained && i == 0) {
+        if i == tile.selected || Some(i) == fastest || Some(i) == compact || (retained && i == 0) {
             if i == tile.selected {
                 tile.selected = choices.len()
             }
@@ -335,21 +346,41 @@ fn replay(layout: &Layout, g: &Geometry, source: bool) -> Fallible<u128> {
     }
     Ok(start.elapsed().as_nanos().max(1))
 }
-fn guard_ratio(source: &Layout, alt: &Layout, g: &Geometry) -> Fallible<f64> {
-    let mut ratio = [0.0; 9];
-    for (i, r) in ratio.iter_mut().enumerate() {
-        let (a, b) = if i % 2 == 0 {
-            (replay(source, g, true)?, replay(alt, g, false)?)
-        } else {
-            let b = replay(alt, g, false)?;
-            (replay(source, g, true)?, b)
-        };
-        *r = b as f64 / a as f64;
+fn guard_ratios(source: &Layout, alt: &Layout, g: &Geometry) -> Fallible<(f64, f64)> {
+    // Rotate through all permutations so each plan precedes and follows
+    // the others equally often. Warm each before collecting samples.
+    const ORDER: [[usize; 3]; 6] = [
+        [0, 1, 2],
+        [2, 1, 0],
+        [1, 0, 2],
+        [2, 0, 1],
+        [0, 2, 1],
+        [1, 2, 0],
+    ];
+    let pass = |i| match i {
+        0 => replay(source, g, true),
+        1 => replay(source, g, false),
+        _ => replay(alt, g, false),
+    };
+    for i in 0..3 {
+        pass(i)?;
     }
-    ratio.sort_by(f64::total_cmp);
-    Ok(ratio[4])
+    let mut ratios = [[0.0; 12]; 2];
+    for (i, order) in ORDER.iter().cycle().take(12).enumerate() {
+        let mut times = [0; 3];
+        for &k in order {
+            times[k] = pass(k)?
+        }
+        for k in 0..2 {
+            ratios[k][i] = times[k + 1] as f64 / times[0] as f64
+        }
+    }
+    let [fixed, adaptive] = ratios.map(|mut r| {
+        r.sort_by(f64::total_cmp);
+        (r[5] + r[6]) * 0.5
+    });
+    Ok((fixed, adaptive))
 }
-
 pub(super) fn run(
     s: &Sealed,
     path: Option<&Path>,
@@ -443,39 +474,41 @@ pub(super) fn run(
             .map(|p| ENTRY + p.tile.choices[0].bytes.len())
             .sum::<usize>();
     selected.spend(cap);
-    if original_bytes <= cap
-        && (selected.full() * 100 > original_full * 103 || selected.cost() >= original_cost)
-    {
+    let mut alt = alternative.filter(|a| a.bytes <= cap);
+    if let Some(a) = &mut alt {
+        a.spend(cap)
+    }
+    let ratios = match alt.as_ref() {
+        Some(a) if !w.requests.is_empty() => Some(guard_ratios(&selected, a, g)?),
+        _ => None,
+    };
+    let mut guard_met = ratios.map_or_else(
+        || selected.full() * 100 <= original_full * 103,
+        |(r, _)| r <= 1.03,
+    );
+    if original_bytes <= cap && (!guard_met || selected.cost() >= original_cost) {
         for p in &mut selected.pieces {
             p.tile.selected = 0
         }
         selected.bytes = original_bytes;
+        guard_met = true;
     }
-    // The byte limit is binding. Within it, prefer the full-time guard.
-    let mut guard_met = selected.full() * 100 <= original_full * 103;
-    let mut paired_ratio = None;
-    if let Some(mut alt) = alternative
-        && alt.bytes <= cap
-    {
-        alt.spend(cap);
-        let alt_ok = if !w.requests.is_empty() {
-            let ratio = guard_ratio(&selected, &alt, g)?;
-            paired_ratio = Some(ratio);
-            ratio <= 1.03
-        } else {
-            alt.full() * 100 <= original_full * 103
-        };
+    if let Some(a) = alt {
+        let alt_ok =
+            ratios.map_or_else(|| a.full() * 100 <= original_full * 103, |(_, r)| r <= 1.03);
         if selected.bytes > cap
-            || (!alt_ok, alt.cost(), alt.bytes) < (!guard_met, selected.cost(), selected.bytes)
+            || (!alt_ok, a.cost(), a.bytes) < (!guard_met, selected.cost(), selected.bytes)
         {
-            selected = alt;
+            selected = a;
             guard_met = alt_ok;
         }
     }
     if selected.bytes > cap {
         return Err("no feasible layout".into());
     }
-    let decision = if !selected.pieces[0].retained {
+    let decision = if !guard_met {
+        "byte_ceiling_overrides_guard"
+    } else if !selected.pieces[0].retained {
         "adaptive"
     } else if incremental {
         "fixed_incremental"
@@ -483,7 +516,7 @@ pub(super) fn run(
         "fixed_no_distinct_feasible_cuts"
     } else if adaptive_min.is_some_and(|n| n > cap) {
         "fixed_byte_ceiling"
-    } else if paired_ratio.is_some_and(|r| r > 1.03) && guard_met {
+    } else if ratios.is_some_and(|(_, r)| r > 1.03) {
         "fixed_full_replay_guard"
     } else {
         "fixed_layout_preferred"
@@ -496,7 +529,7 @@ pub(super) fn run(
         "smallest_tested_bytes":minimum,"budget_bytes":cap,"selected_bytes":selected.bytes,
         "tiles":selected.pieces.len(),"unchanged_tiles":selected.pieces.iter().filter(|p|p.retained&&p.tile.selected==0).count(),
         "streams":s.streams.len(),"weighted_tile_ns":selected.cost().to_string(),"input_weighted_tile_ns":original_cost.to_string(),
-        "estimated_full_guard_met":guard_met,"adaptive_full_replay_ratio":paired_ratio,
+        "estimated_full_guard_met":guard_met,"fixed_candidate_full_replay_ratio":ratios.map(|r|r.0),"adaptive_full_replay_ratio":ratios.map(|r|r.1),
         "incremental":incremental,"untried_raw_bytes":skipped,"untried_tiles":skipped_tiles,
         "raw_bytes":s.size*s.streams.len(),"reused_payload_bytes":selected.pieces.iter().filter(|p|p.retained&&p.tile.selected==0).map(|p|p.tile.chosen().bytes.len()).sum::<usize>(),
         "layout_decision":decision,"adaptive":!selected.pieces[0].retained});
