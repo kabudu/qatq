@@ -103,9 +103,9 @@ impl TilePlan {
             encoded.extend(encoder.compress(&split).map_err(err)?);
             variants.push(encoded);
         }
-        Self::measure_variants(raw, g, prepared, variants)
+        Self::measure_variants::<5>(raw, g, prepared, variants)
     }
-    fn measure_variants(
+    fn measure_variants<const N: usize>(
         raw: &[u8],
         g: &Geometry,
         prepared: Option<&Prepared>,
@@ -119,7 +119,7 @@ impl TilePlan {
             if bytes.len() > raw.len() + 1 || choices.iter().any(|c| c.bytes == bytes) {
                 continue;
             }
-            let mut samples = [0; 5];
+            let mut samples = [0; N];
             for ns in &mut samples {
                 let start = Instant::now();
                 std::hint::black_box(tile_digest(&bytes));
@@ -134,7 +134,7 @@ impl TilePlan {
             samples.sort_unstable();
             choices.push(Choice {
                 bytes,
-                ns: samples[2],
+                ns: samples[N / 2],
             });
         }
         let selected = choices
@@ -463,8 +463,8 @@ impl Sealed {
 }
 
 pub const HELP:&str="qatq window LP01 NEW --pin PIN --stream I --start TOKEN --end EXCLUSIVE
-qatq analyze LP01 --pin PIN [--workload FILE [--incremental]]
-qatq optimize LP01 NEW --pin PIN [--max-size-overhead 2%] [--workload FILE [--incremental]]
+qatq analyze LP01 --pin PIN [--max-size-overhead 2%] [--efficiency] [--workload FILE [--incremental]]
+qatq optimize LP01 NEW --pin PIN [--max-size-overhead 2%] [--efficiency] [--workload FILE [--incremental]]
 qatq identity FILE --pin PIN [--receipt NEW] [--stream I --start A --end B]
 qatq equivalent --proof RECEIPT RECEIPT --pin RECEIPT_PIN --other-pin RECEIPT_PIN
 Proof compares prior commitments only. Repeat the same window options for range receipts.
@@ -490,7 +490,7 @@ pub fn run(args: &[String]) -> Fallible<()> {
             paths.push(x);
             continue;
         }
-        let v = if matches!(x, "--json" | "--incremental" | "--proof") {
+        let v = if matches!(x, "--json" | "--incremental" | "--proof" | "--efficiency") {
             ""
         } else {
             it.next()
@@ -565,16 +565,18 @@ pub fn run(args: &[String]) -> Fallible<()> {
                 .parse::<usize>()
                 .map_err(|_| "expected integer percent")?;
             if cmd != "save"
-                && let Some(profile) = opts.remove("--workload")
+                && (opts.contains_key("--workload") || opts.contains_key("--efficiency"))
             {
                 let pin = opts.remove("--pin").ok_or("supply trusted --pin")?;
+                opts.remove("--efficiency");
+                let profile = opts.remove("--workload").map(Path::new);
                 let incremental = opts.remove("--incremental").is_some();
                 check(&opts)?;
                 let s = Sealed::open(Path::new(source), pin)?;
                 let report = workload::run(
                     &s,
                     paths.get(1).map(Path::new),
-                    Path::new(profile),
+                    profile,
                     percent,
                     incremental,
                 )?;

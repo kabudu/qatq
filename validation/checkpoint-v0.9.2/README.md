@@ -5,7 +5,7 @@
 - [x] M2 Adaptive shared LP01 boundaries under a global byte ceiling
 - [x] M3 Incremental optimization with exact verified payload reuse
 - [x] M4 Trusted content receipts, range comparison and identity CLI
-- [ ] M5 Efficiency and break-even reporting
+- [x] M5 Efficiency and break-even reporting
 - [ ] M6 Paired benchmarks, adversarial tests, documentation and final review
 
 ## Scope and audit, 2026-12-21
@@ -31,3 +31,5 @@ M2 The Qwen F16 smoke test used the adaptive layout, stayed inside the 2% ceilin
 M3 sparse.py targets the first eight tokens of stream zero. All other encoded payloads matched and v0.9.1 equivalent passed on all four captures. 98.37 to 98.77% of raw bytes bypassed encoding trials. This excludes verification, copying and sync. After Neon M2, entropy votes cover all streams, choices are trimmed, and source duplication removed. Upgrades only decrease projected full time. Report if the cap disqualifies a faster layout.
 
 M4 Added whole-file and scoped receipts. Neon challenged pin confusion and stale evidence. A qr1 prefix and distinct domain separate receipt pins. Comparison returns committed_equivalent and payloads_checked=false. Missing, swapped, expanded or altered scopes fail closed. A window is bound to total token count as well as geometry, stream and positions.
+
+M5 Efficiency compares weighted tile costs, payload bytes and decoded amplification. Neon flagged analysis-only cost and missing budget visibility. Break-even now requires publication and positive estimated savings. Caps disclose rejected shapes. After M3 review, copied incremental records use one verification timing sample instead of five and retain mandatory input and output verification. Wall time is benchmarked separately.

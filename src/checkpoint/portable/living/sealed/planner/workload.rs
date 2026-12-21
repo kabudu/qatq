@@ -306,14 +306,22 @@ impl Layout {
 pub(super) fn run(
     s: &Sealed,
     path: Option<&Path>,
-    profile: &Path,
+    profile: Option<&Path>,
     percent: usize,
     incremental: bool,
 ) -> Fallible<Value> {
     if percent > 100 {
         return Err("expected 0..100 percent".into());
     }
-    let w = Profile::load(profile, s)?;
+    let clock = Instant::now();
+    let w = if let Some(path) = profile {
+        Profile::load(path, s)?
+    } else {
+        Profile {
+            full_weight: 1,
+            requests: vec![],
+        }
+    };
     let input = Input::load(s)?;
     let g = &input.geometry;
     let stride = g.check()?;
@@ -350,7 +358,7 @@ pub(super) fn run(
         let tile = if incremental && w.weight(stream, &rows) == u64::from(w.full_weight) {
             skipped += raw.len();
             skipped_tiles += 1;
-            TilePlan::measure_variants(&raw, g, None, vec![encoded])?
+            TilePlan::measure_variants::<1>(&raw, g, None, vec![encoded])?
         } else {
             TilePlan::measure(&raw, encoded, g, None, None, &mut context)?
         };
@@ -375,8 +383,10 @@ pub(super) fn run(
         .iter()
         .map(|p| u128::from(p.weight) * u128::from(p.tile.choices[0].ns))
         .sum::<u128>();
+    let before = metrics(&fixed, &w, stride, true);
     let minimum = alternative.as_ref().map_or(bytes, |a| bytes.min(a.bytes));
     let cap = minimum + (minimum as u64 * percent as u64 / 100) as usize;
+    let adaptive_min = alternative.as_ref().map(|alt| alt.bytes);
     let mut selected = fixed;
     let original_bytes = 16
         + meta
@@ -407,7 +417,11 @@ pub(super) fn run(
     if selected.bytes > cap {
         return Err("no feasible layout".into());
     }
+    let after = metrics(&selected, &w, stride, false);
+    let planning = clock.elapsed().as_nanos();
     let mut report = json!({"format":"LP01","content_id":id,"input_bytes":input.bytes,
+        "fixed_minimum_bytes":bytes,"adaptive_minimum_bytes":adaptive_min,
+        "adaptive_over_budget":adaptive_min.is_some_and(|n|n>cap),"source_over_budget":original_bytes>cap,
         "smallest_tested_bytes":minimum,"budget_bytes":cap,"selected_bytes":selected.bytes,
         "tiles":selected.pieces.len(),"unchanged_tiles":selected.pieces.iter().filter(|p|p.retained&&p.tile.selected==0).count(),
         "streams":s.streams.len(),"weighted_tile_ns":selected.cost().to_string(),"input_weighted_tile_ns":original_cost.to_string(),
@@ -418,5 +432,84 @@ pub(super) fn run(
     if let Some(out) = path {
         report["pin"] = json!(selected.publish(g, out, &id)?)
     }
+    let elapsed = clock.elapsed().as_nanos();
+    let weight = u128::from(w.full_weight)
+        + w.requests
+            .iter()
+            .map(|r| u128::from(r.weight))
+            .sum::<u128>();
+    let saving = original_cost.saturating_sub(selected.cost());
+    report["efficiency"] = json!({
+        "input":before,"selected":after,"planning_ns":u64::try_from(planning).ok(),
+        "elapsed_ns":u64::try_from(elapsed).ok(),"published":path.is_some(),
+        "estimated_break_even_requests":path.and_then(|_|break_even(elapsed,weight,saving)),
+        "model":"Warm verified tile medians, excluding I/O. Retained incremental tiles sampled once. Elapsed includes publication only for optimize."
+    });
     Ok(report)
+}
+fn break_even(elapsed: u128, weight: u128, saving: u128) -> Option<u64> {
+    if saving == 0 {
+        return None;
+    }
+    elapsed
+        .checked_mul(weight)?
+        .div_ceil(saving)
+        .try_into()
+        .ok()
+}
+fn metrics(layout: &Layout, w: &Profile, stride: usize, original: bool) -> Value {
+    let (mut requested, mut decoded, mut encoded, mut narrow, mut full) =
+        (0u128, 0u128, 0u128, 0u128, 0u128);
+    for p in &layout.pieces {
+        let c = if original {
+            &p.tile.choices[0]
+        } else {
+            p.tile.chosen()
+        };
+        full += u128::from(c.ns);
+        for r in &w.requests {
+            if r.stream.is_some_and(|i| i != p.stream) {
+                continue;
+            }
+            let rows = r
+                .end
+                .min(p.rows.end)
+                .saturating_sub(r.start.max(p.rows.start));
+            if rows > 0 {
+                let wt = u128::from(r.weight);
+                requested += wt * (rows * stride) as u128;
+                decoded += wt * p.tile.raw as u128;
+                encoded += wt * c.bytes.len() as u128;
+                narrow += wt * u128::from(c.ns);
+            }
+        }
+    }
+    let weights = w
+        .requests
+        .iter()
+        .map(|r| u128::from(r.weight))
+        .sum::<u128>();
+    let ratio = |n: u128, d: u128| {
+        if d == 0 {
+            None
+        } else {
+            Some(n as f64 / d as f64)
+        }
+    };
+    json!({"estimated_full_ns":u64::try_from(full).ok(),
+        "estimated_window_ns":ratio(narrow,weights),
+        "estimated_mean_ns":ratio(narrow+full*u128::from(w.full_weight),weights+u128::from(w.full_weight)),
+        "window_decode_amplification":ratio(decoded,requested),
+        "window_payload_per_requested_byte":ratio(encoded,requested)})
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn break_even_requires_positive_savings_and_rounds_up() {
+        assert_eq!(break_even(840, 10, 120), Some(70));
+        assert_eq!(break_even(841, 10, 120), Some(71));
+        assert_eq!(break_even(840, 10, 0), None);
+        assert_eq!(break_even(u128::MAX, 2, 1), None);
+    }
 }
