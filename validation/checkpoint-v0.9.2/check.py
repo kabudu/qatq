@@ -50,5 +50,31 @@ with tempfile.TemporaryDirectory() as temp:
     for profile in ["{}","0"*65537,'{"full_weight":0,"requests":[]}', '{"full_weight":1,"requests":[{"weight":1,"start":0,"end":165}]}','{"full_weight":1,"requests":[],"extra":0}']:
         (tmp/"profile").write_text(profile)
         call("optimize",src,tmp/"failure","--pin",pin,"--workload",tmp/"profile",fail=True)
-    call("optimize",src,tmp/"failure","--pin",other+"0","--workload",tmp/"profile",fail=True)
+    (tmp/"profile").write_text('{"full_weight":1,"requests":[]}')
+    call("optimize",src,tmp/"failure","--pin","0"*64,"--workload",tmp/"profile",fail=True)
     print("CLI receipts, scope, payload isolation, malformed profiles and windows passed")
+    for damaged in (data[:12],data[:-19],bytearray(out.read_bytes()),bytearray(out.read_bytes())):
+        if len(damaged)==len(data):
+            pos=17 if not (tmp/"seen").exists() else len(data)//2
+            (tmp/"seen").touch()
+            damaged[pos]^=1
+        bad.write_bytes(damaged)
+        call("identity",bad,"--pin",other,"--receipt",tmp/"failure",fail=True)
+        call("optimize",bad,tmp/"failure","--pin",other,"--workload",tmp/"profile",fail=True)
+    print("Header, middle payload and truncation failures left no output")
+    dictionary=tmp/"shared"
+    dp=call("dictionary","train",src,dictionary,"--pin",pin)["dictionary_pin"]
+    file=tmp/"qd"
+    result=call("optimize",src,file,"--pin",pin,"--dictionary",dictionary,"--dictionary-pin",dp,"--max-size-overhead","0%")
+    qp=result["pin"]
+    opts=["--pin",qp,"--dictionary",dictionary]
+    receipt=call("identity",file,*opts,"--receipt",tmp/"qr")
+    original=call("identity",src,"--pin",pin,"--receipt",tmp/"lp")
+    assert call("equivalent","--proof",tmp/"qr",tmp/"lp","--pin",receipt["receipt_pin"],"--other-pin",original["receipt_pin"])["committed_equivalent"]
+    damaged=bytearray(file.read_bytes())
+    damaged[-1]^=1
+    bad.write_bytes(damaged)
+    call("identity",bad,*opts,"--receipt",tmp/"failure",fail=True)
+    dictionary.write_bytes(dictionary.read_bytes()[:-1])
+    call("identity",file,*opts,"--receipt",tmp/"failure",fail=True)
+    print("LP01 and experimental QD01 commitments match, damaged payload and dictionary rejected")

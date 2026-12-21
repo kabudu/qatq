@@ -40,7 +40,7 @@ At 5dd49ae an eight-token hot prefix was fast but shifting the same request to t
 
 ## Replay
 
-1. Use the v0.9.1 README prompts for Qwen2.5 0.5B and Phi-4 Mini in F16 and BF16. Follow validation/checkpoint-v0.9.1/replay.sh through prepare.py, using the v0.9.0 prompt files as that script specifies. Keep the four target/*-README.md/{raw,geometry} inputs and compare raw SHA-256 to probe.jsonl. Model files are not bundled.
+1. Use the v0.9.1 README prompts for Qwen2.5 0.5B and Phi-4 Mini in F16 and BF16. In a separate v0.9.1 checkout follow validation/checkpoint-v0.9.1/replay.sh through prepare.py, using the v0.9.0 prompt files as that script specifies. Copy **only** the four target/*-README.md/{raw,geometry} pairs into matching directories in this checkout. Do not copy the old base files. Compare raw SHA-256 to probe.jsonl. Model files are not bundled.
 2. In a clean build directory from this checkout run the following from the repository root.
 
 ```sh
@@ -58,3 +58,28 @@ python3 "$v/summary.py" target/results.jsonl
 The probe creates the v0.9.1 0% files used by run.py. Run in a private checkout with fresh target directories. To run check.py manually, pass the path of an optimised Qwen F16 file followed by the saved optimize JSON report. Keep pins private in real applications.
 
 One thread, Apple M4, rustc 1.97.0, release profile and rustc -O. Each seed replans from scratch at 2%. Each of 15 shuffled rounds launches three processes, discards the first pass then uses the median of three timed operations per process. Full measures opening the index and restoring every stream into preallocated memory against the real v0.9.1 reader. Since v0.9.1 lacks LP01 windows, compare both files with the same new reader for all window measures. Each request covers every stream with the index already open. The 9:1 mix is the weighted mean of separately timed prefix and full reads. Shifted is an unprofiled window starting at 80. Time excludes model inference, output comparison, file publication and offline optimisation. Every timed operation checks exact bytes outside timing. Sparse measures CLI wall time through verified publication, three pairs per seed versus v0.9.1 full optimisation, targeting just stream zero in the new optimiser. These operations have different search scopes. Summary shows median paired savings and interquartile range. Negative values mean slower or larger. No production traffic, cold I/O or tail claims.
+
+## Results on a6114f8
+
+[Paired changes and dispersion](summary.txt) and [all samples](results.jsonl). Values in the table are absolute medians in ms. Paired reductions can differ from ratios of these medians.
+
+| Capture and seed | Mix base | Mix planned | Full old | Full planned | Full optimise | Sparse optimise |
+|---|---:|---:|---:|---:|---:|---:|
+| phi-bf16 9201 | 16.047 | 2.811 | 20.180 | 20.142 | 661.252 | 113.372 |
+| phi-f16 9201 | 16.483 | 2.741 | 20.661 | 20.092 | 412.308 | 114.697 |
+| qwen-bf16 9201 | 1.532 | 0.313 | 2.048 | 2.074 | 82.390 | 20.627 |
+| qwen-f16 9201 | 1.603 | 0.293 | 2.127 | 2.087 | 55.520 | 20.514 |
+| qwen-f16 9202 | 1.615 | 0.295 | 2.137 | 2.109 | 55.375 | 21.285 |
+| qwen-bf16 9202 | 1.543 | 0.315 | 2.056 | 2.096 | 82.882 | 20.286 |
+| phi-f16 9202 | 16.456 | 2.787 | 20.765 | 20.260 | 417.254 | 116.394 |
+| phi-bf16 9202 | 15.970 | 2.764 | 20.132 | 20.027 | 659.097 | 113.236 |
+
+- Each of these eight plans selected adaptive cuts. Mixed median savings were 79.5 to 83.4%. Decoded window amplification fell from 16 to 1, a 93.75% reduction. Shifted reads saved 2.3 to 7.6%. These are hot-prefix results with a synthetic request distribution and real KV bytes. They do not describe all access patterns.
+- Full medians ranged from 1.9% slower to 2.7% faster. The 3% target is for median time, with no guarantee for individual restores. Window plans grew 1.96 to 2.00% versus the source. Full-only size plans at 0% saved just 0.24 to 0.92% on model data (density.py and density.txt).
+- The 3 to 8% size target did **not** hold generally. Synthetic alternating entropy alone saved 0 to 0.03%. In a separate synthetic cross-cut repetition control, reusing eight random rows across each boundary saved 4.87%, 32 rows saved 18.85% and no repetition saved 0.33%. See heterogeneous.txt. These engineered patterns are unsuitable as model claims.
+- Sparse wall savings of 61.6 to 83.1% include verification. Only skipped encoder input exceeded 98% in every case. The old general optimiser searched the whole file.
+- 279 release tests including ignored cases, default-feature and no-default compilation checks, fuzz harness compilation, existing geometry corpus, first use, package verification and local advisory database checks passed. Existing Clippy warnings remain. No hosted or non-Apple testing of these additions. The 64 MiB zero-data limit test records child high-water RSS in bytes on macOS (includes baseline generation). This is not a worst-case memory guarantee.
+
+For Qwen BF16 full-only variability, run tail.py three times (redirect each to a different JSONL file), then tail_summary.py on each and repeat.py for 30 more independent plans. Each tail run holds one new plan fixed, launches the identical full-only harness compiled against each revision for 240 shuffled groups and uses the fourth verified pass. Control is the new reader on old bytes. This is a separate warm-page diagnostic, without concurrent workload claims.
+
+[Run 1](tail.txt), [run 2](tail2.txt), [run 3](tail3.txt) selected fixed, adaptive, fixed respectively. Full median changes were 1.31% slower, 1.74% slower and 0.70% faster. p95 went from 3.72 to 3.52 ms, 3.03 to 2.75 ms and 2.23 to 2.31 ms. The last fixed plan exceeded a 3% regression at p95. No stable p95 improvement is established. In a separate [30-plan diagnostic](repeat.txt), 29 plans selected adaptive cuts. Check the report before adoption. Timing noise can lead to a fixed fallback even with the same profile.

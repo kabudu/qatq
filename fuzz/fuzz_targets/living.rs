@@ -61,6 +61,15 @@ fuzz_target!(|bytes: &[u8]| {
             )
             .unwrap();
         let snap = store.snapshot(&p.pin).unwrap();
+        let sealed = dir.join("window");
+        let trusted = snap.seal(&sealed).unwrap();
+        let f = qatq::checkpoint::portable::living::Sealed::open(&sealed, &trusted).unwrap();
+        let start = usize::from(data[0]) % f.tokens();
+        let end = start + 1 + usize::from(data[1]) % (f.tokens() - start);
+        assert_eq!(f.read_window(2, start..end).unwrap(), y[2 * start..2 * end]);
+        assert!(f.read_window(0, start..start).is_err());
+        drop(f);
+        fs::remove_file(sealed).unwrap();
         let q = snap.replace(0, 0, &[13, 14]).unwrap();
         let mut out = vec![0; raw.len()];
         store

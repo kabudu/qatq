@@ -311,6 +311,45 @@ impl Layout {
     }
 }
 
+// Compare complete, verified hot decode passes in alternating order. Timing
+// individual tiny tiles and adding medians is noisy near the guard boundary.
+fn replay(layout: &Layout, g: &Geometry, source: bool) -> Fallible<u128> {
+    let start = Instant::now();
+    let mut out = Vec::new();
+    let mut decoder = None;
+    for p in &layout.pieces {
+        if p.rows.start == 0 {
+            out.clear()
+        }
+        let c = if source {
+            &p.tile.choices[0]
+        } else {
+            p.tile.chosen()
+        };
+        std::hint::black_box(tile_digest(&c.bytes));
+        let offset = out.len();
+        append_tile(&c.bytes, p.tile.raw, g, None, &mut decoder, &mut out)?;
+        if tile_digest(&out[offset..]) != p.tile.hash {
+            return Err("full replay mismatch".into());
+        }
+    }
+    Ok(start.elapsed().as_nanos().max(1))
+}
+fn guard_ratio(source: &Layout, alt: &Layout, g: &Geometry) -> Fallible<f64> {
+    let mut ratio = [0.0; 9];
+    for (i, r) in ratio.iter_mut().enumerate() {
+        let (a, b) = if i % 2 == 0 {
+            (replay(source, g, true)?, replay(alt, g, false)?)
+        } else {
+            let b = replay(alt, g, false)?;
+            (replay(source, g, true)?, b)
+        };
+        *r = b as f64 / a as f64;
+    }
+    ratio.sort_by(f64::total_cmp);
+    Ok(ratio[4])
+}
+
 pub(super) fn run(
     s: &Sealed,
     path: Option<&Path>,
@@ -413,18 +452,42 @@ pub(super) fn run(
         selected.bytes = original_bytes;
     }
     // The byte limit is binding. Within it, prefer the full-time guard.
+    let mut guard_met = selected.full() * 100 <= original_full * 103;
+    let mut paired_ratio = None;
     if let Some(mut alt) = alternative
         && alt.bytes <= cap
     {
         alt.spend(cap);
-        let rank = |a: &Layout| (a.full() * 100 > original_full * 103, a.cost(), a.bytes);
-        if selected.bytes > cap || rank(&alt) < rank(&selected) {
-            selected = alt
+        let alt_ok = if !w.requests.is_empty() {
+            let ratio = guard_ratio(&selected, &alt, g)?;
+            paired_ratio = Some(ratio);
+            ratio <= 1.03
+        } else {
+            alt.full() * 100 <= original_full * 103
+        };
+        if selected.bytes > cap
+            || (!alt_ok, alt.cost(), alt.bytes) < (!guard_met, selected.cost(), selected.bytes)
+        {
+            selected = alt;
+            guard_met = alt_ok;
         }
     }
     if selected.bytes > cap {
         return Err("no feasible layout".into());
     }
+    let decision = if !selected.pieces[0].retained {
+        "adaptive"
+    } else if incremental {
+        "fixed_incremental"
+    } else if adaptive_min.is_none() {
+        "fixed_no_distinct_feasible_cuts"
+    } else if adaptive_min.is_some_and(|n| n > cap) {
+        "fixed_byte_ceiling"
+    } else if paired_ratio.is_some_and(|r| r > 1.03) && guard_met {
+        "fixed_full_replay_guard"
+    } else {
+        "fixed_layout_preferred"
+    };
     let after = metrics(&selected, &w, stride, false);
     let planning = clock.elapsed().as_nanos();
     let mut report = json!({"format":"LP01","content_id":id,"input_bytes":input.bytes,
@@ -433,10 +496,10 @@ pub(super) fn run(
         "smallest_tested_bytes":minimum,"budget_bytes":cap,"selected_bytes":selected.bytes,
         "tiles":selected.pieces.len(),"unchanged_tiles":selected.pieces.iter().filter(|p|p.retained&&p.tile.selected==0).count(),
         "streams":s.streams.len(),"weighted_tile_ns":selected.cost().to_string(),"input_weighted_tile_ns":original_cost.to_string(),
-        "estimated_full_guard_met":selected.full()*100<=original_full*103,
+        "estimated_full_guard_met":guard_met,"adaptive_full_replay_ratio":paired_ratio,
         "incremental":incremental,"untried_raw_bytes":skipped,"untried_tiles":skipped_tiles,
         "raw_bytes":s.size*s.streams.len(),"reused_payload_bytes":selected.pieces.iter().filter(|p|p.retained&&p.tile.selected==0).map(|p|p.tile.chosen().bytes.len()).sum::<usize>(),
-        "adaptive":!selected.pieces[0].retained});
+        "layout_decision":decision,"adaptive":!selected.pieces[0].retained});
     if let Some(out) = path {
         report["pin"] = json!(selected.publish(g, out, &id)?)
     }

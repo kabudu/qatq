@@ -1,12 +1,17 @@
 """Exercise the 64 MiB, 4096 record and 256 request limits together."""
-import subprocess, json, tempfile, resource
+import sys, random, subprocess, json, tempfile, resource
 from pathlib import Path
 with tempfile.TemporaryDirectory() as temp:
     d=Path(temp)
     q="target/release/qatq"
     (d/"geometry").write_text(json.dumps(dict(identity="a"*64,dtype="F16",layers=list(range(16)),heads=[0],width=64)))
     with (d/"raw").open("wb") as f:
-        f.truncate(64<<20)
+        if "--random" in sys.argv:
+            rng=random.Random(9205)
+            for _ in range(64):
+                f.write(rng.randbytes(1<<20))
+        else:
+            f.truncate(64<<20)
     pin=json.loads(subprocess.check_output(["target/base","save",d/"raw",d/"base","--geometry",d/"geometry","--optimize","restore"]))["pin"]
     requests=[dict(start=i,end=i+1,weight=4294967295) for i in range(256)]
     args=[q,"optimize",d/"base",d/"out","--pin",pin,"--workload",d/"profile","--max-size-overhead","0%"]
