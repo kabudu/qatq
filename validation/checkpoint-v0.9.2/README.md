@@ -6,7 +6,7 @@
 - [x] M3 Incremental optimization with exact verified payload reuse
 - [x] M4 Trusted content receipts, range comparison and identity CLI
 - [x] M5 Efficiency and break-even reporting
-- [ ] M6 Paired benchmarks, adversarial tests, documentation and final review
+- [x] M6 Paired benchmarks, adversarial tests, documentation and final review
 
 ## Scope and audit, 2026-12-21
 
@@ -40,7 +40,7 @@ At 5dd49ae an eight-token hot prefix was fast but shifting the same request to t
 
 ## Replay
 
-1. Use the v0.9.1 README prompts for Qwen2.5 0.5B and Phi-4 Mini in F16 and BF16. In a separate v0.9.1 checkout follow validation/checkpoint-v0.9.1/replay.sh through prepare.py, using the v0.9.0 prompt files as that script specifies. Copy **only** the four target/*-README.md/{raw,geometry} pairs into matching directories in this checkout. Do not copy the old base files. Compare raw SHA-256 to probe.jsonl. Model files are not bundled.
+1. Use the v0.9.1 benchmark captures for Qwen2.5 0.5B and Phi-4 Mini in F16 and BF16. In a separate v0.9.1 checkout follow validation/checkpoint-v0.9.1/replay.sh through prepare.py, using the v0.9.0 prompt files as that script specifies. Copy **only** the four target/*-README.md/{raw,geometry} pairs into matching directories in this checkout. Do not copy the old base files. Compare raw SHA-256 to probe.jsonl. Model files are not bundled.
 2. In a clean build directory from this checkout run the following from the repository root.
 
 ```sh
@@ -106,3 +106,34 @@ All eight paired plans were adaptive. Mixed time fell 79.5 to 83.3%, shifted tim
 **Selection varies.** In a separate [repeat test](paired-repeat.txt) only 19 of 30 Qwen BF16 analyses selected adaptive cuts. The other 11 kept fixed boundaries because replay exceeded 1.03. A separate [240-pair test](paired-tail.txt) also kept fixed boundaries, with p95 of 3.40 ms versus 3.38 ms. Such fallbacks retain 16x amplification. No claim that replay stabilises selection or guarantees gains. Check the specific output on target hardware. Keep planning opt-in.
 
 [CLI checks](check.txt) cover receipts, damaged and truncated inputs, corrupted dictionaries, a valid workload with an incorrect file pin and absence of partial output. [Random input](random.txt) uses limits.py --random and [zero input](limits.txt) uses limits.py. Both exercised the maximum profile and file bounds. No fixed RSS guarantee. A 1,200-run development fuzz smoke test covered living checkpoints with a seeded window read. It is not an exhaustive security assessment.
+
+## Symmetric comparison and compact choices, 6708223
+
+Neon challenged the asymmetric guard at f210ed6. Its whole-layout test compared the adaptive candidate against the input but the fixed candidate still used summed tile estimates. Now a feasible window comparison warms all three layouts and measures 12 rounds, using every permutation twice. Both candidate ratios compare against the same original pass per round. The 1.03 preference and byte ceiling are unchanged. If size forces a layout above the guard the report explicitly states that override.
+
+Warming by itself produced [18 adaptive decisions out of 30](warmed-repeat.txt) on Qwen BF16. The fastest tile candidate is often raw and consumes too much space. Keeping the fastest compressed option within 1/32 of raw length above the smallest option as well as the original, fastest and smallest choices gave [30 out of 30](compact-repeat.txt) on the first follow-up. This is a bounded heuristic. A deterministic regression test checks that an affordable compact upgrade survives when the fastest candidate exceeds the byte cap. The observed frequency is specific to this machine and workload.
+
+[Final paired changes](final.txt), [raw samples](final.jsonl), [240-pair Qwen BF16 comparison](final-tail.txt) and [30 additional plans](final-repeat.txt). Absolute medians in ms below.
+
+| Capture and seed | Mix base | Mix planned | Full old | Full planned | Full optimise | Sparse optimise |
+|---|---:|---:|---:|---:|---:|---:|
+| phi-bf16 9201 | 15.970 | 2.769 | 19.847 | 19.919 | 644.224 | 111.351 |
+| phi-f16 9201 | 16.187 | 2.716 | 20.306 | 19.891 | 404.328 | 112.747 |
+| qwen-bf16 9201 | 1.508 | 0.308 | 2.002 | 2.015 | 81.415 | 19.639 |
+| qwen-f16 9201 | 1.584 | 0.291 | 2.111 | 2.097 | 54.499 | 20.040 |
+| qwen-f16 9202 | 1.576 | 0.289 | 2.096 | 2.054 | 55.014 | 20.119 |
+| qwen-bf16 9202 | 1.495 | 0.308 | 1.998 | 2.017 | 82.051 | 19.654 |
+| phi-f16 9202 | 16.449 | 2.738 | 20.676 | 20.170 | 414.053 | 118.388 |
+| phi-bf16 9202 | 15.916 | 2.766 | 20.124 | 20.046 | 655.444 | 112.846 |
+
+Final results supersede the earlier experiments above. All eight primary plans selected adaptive cuts. Mix savings ranged from 79.4 to 83.3%, shifted savings from 4.1 to 7.1%, and median full restore changes from 1.0% slower to 2.5% faster. Files grew 1.95 to 2.00%. Decoded amplification dropped from 16 to 1 for the targeted window. Sparse encoder input skipped remained 98.37 to 98.77%. Sparse wall time fell 63.6 to 82.7% under the different search scopes described above.
+
+The separate Qwen BF16 full test selected adaptive cuts. Median paired time rose 1.19%, and p95 rose from 2.117 to 2.166 ms (+2.3%). The independent repeat selected adaptive in 28 of 30 plans, with two fixed fallbacks. Use the reported decision and measure the saved file before deployment. Storage savings on natural captures remain below target. No default change is justified.
+
+To reproduce the final series, use run.py, summary.py, tail.py, tail_summary.py and repeat.py as above with final instead of results filenames. Earlier data is historical. The final version also tests wrong dictionary pins. No Kubernetes, AWS, production migration or cutover actions were taken.
+
+## Final review
+
+Antigravity Neon (gemini-4-neon-low) reviewed M0 through M6 and re-reviewed the paired timing and compact selection changes. The final assessment was conditional sign-off for opt-in use. The two remaining fallback decisions, the model size shortfall and single-machine measurement limits rule out default promotion. A separate receipt pin is a trust requirement. Planning includes sync when publishing, while the estimated decode savings exclude I/O.
+
+The final local release suite passed 280 tests including ignored cases after adding the compact-upgrade regression test. All-target compilation passed with Rust 1.96.0 and 1.97.0. Formatting, local cargo audit --no-fetch, CLI first-use tests and the 36-profile geometry corpus passed. No new dependencies. This is a development candidate. Version promotion, hosted CI and publication are separate steps.

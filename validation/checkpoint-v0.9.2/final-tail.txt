@@ -1,0 +1,6 @@
+adaptive True decode amplification 1.0
+old ns median 2021937.5 p95 2116576
+control ns median 2025896.0 p95 2114292
+next ns median 2047228.5 p95 2165575
+vs old median paired time saved % -1.19
+vs control median paired time saved % -0.89

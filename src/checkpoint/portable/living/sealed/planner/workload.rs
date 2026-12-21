@@ -610,6 +610,41 @@ fn metrics(layout: &Layout, w: &Profile, stride: usize, original: bool) -> Value
 mod tests {
     use super::*;
     #[test]
+    fn compact_upgrade_survives_when_fastest_is_over_budget() {
+        let choice = |tag, len, ns| Choice {
+            bytes: vec![tag; len],
+            ns,
+        };
+        let plan = TilePlan {
+            raw: 128,
+            hash: [0; 32],
+            selected: 2,
+            choices: vec![
+                choice(1, 98, 31),
+                choice(0, 129, 1),
+                choice(1, 90, 29),
+                choice(1, 93, 12),
+                choice(1, 111, 9),
+            ],
+        };
+        let tile = trim(plan, true);
+        assert_eq!(tile.chosen().bytes.len(), 90);
+        assert_eq!(tile.choices[0].bytes.len(), 98);
+        let mut layout = Layout {
+            bytes: 90,
+            pieces: vec![Piece {
+                stream: 0,
+                rows: 0..1,
+                tile,
+                weight: 1,
+                retained: true,
+            }],
+        };
+        layout.spend(93);
+        assert_eq!(layout.bytes, 93);
+        assert_eq!(layout.pieces[0].tile.chosen().ns, 12);
+    }
+    #[test]
     fn break_even_requires_positive_savings_and_rounds_up() {
         assert_eq!(break_even(840, 10, 120), Some(70));
         assert_eq!(break_even(841, 10, 120), Some(71));
