@@ -136,7 +136,7 @@ fn edits_preserve_order_and_isolate_damage() {
         }
         assert_eq!(f.read(out.as_str()), expected);
         if name == "patched" {
-            assert_eq!(r["copied_tiles"], 2);
+            assert_eq!(r["copied_tiles"], 14);
             assert_eq!(
                 f.run(&["diff", "a", p, name, pin], true)["changed_tiles"],
                 4
@@ -253,7 +253,10 @@ fn cross_page_order_and_random_bits() {
         [&raw[raw.len() - 32..], &raw[raw.len() - 16..]].concat()
     );
     let mut b = f.read("a");
-    let second = u64::from_le_bytes(b[b.len() - 108..b.len() - 100].try_into().unwrap()) as usize;
+    let root = footer(&b);
+    let offset =
+        root + 16 + u32::from_le_bytes(b[root + 12..root + 16].try_into().unwrap()) as usize;
+    let second = u64::from_le_bytes(b[offset..offset + 8].try_into().unwrap()) as usize;
     b[second] ^= 1;
     f.put("bad", b);
     f.run(&["gather", "bad", p, "prefix", "0:0:1"], true);
@@ -347,4 +350,181 @@ fn window_cap_and_wide_rows() {
     assert_eq!(a.window(1, 0..1 << 21).unwrap().len(), 16 << 20);
     f.put("wide",json!({"identity":"0".repeat(64),"layers":[3],"heads":(0..256).collect::<Vec<_>>(),"dtype":"Bf16","width":1024}).to_string());
     f.run(&["pack", "raw", "fail", "wide", "0", "1"], false);
+}
+
+#[test]
+fn short_stream_retains_a_narrow_tail() {
+    for heads in [vec![0], vec![0, 1]] {
+        let stride = 256 * heads.len();
+        let f = Demo::new();
+        f.put(
+        "g",
+        json!({"identity":"a".repeat(64),"layers":[0],"heads":heads,"width":128,"dtype":"Bf16"})
+            .to_string(),
+    );
+        f.put("raw", vec![42u8; 164 * stride * 2]);
+        let receipt = f.run(&["pack", "raw", "a", "g", "8", "1"], true);
+        assert_eq!(receipt["tiles"], 6);
+        let pin = receipt["pin"].as_str().unwrap();
+        f.run(&["gather", "a", pin, "tail", "1:156:164"], true);
+        assert_eq!(f.read("tail"), vec![42u8; stride * 8]);
+    }
+}
+
+#[test]
+fn splice_requires_both_handles_to_opt_into_reuse() {
+    use qatq::checkpoint::portable::living::paged::Paged;
+    let f = Demo::new();
+    f.put("raw", [0; 8192]);
+    let receipt = f.run(&["pack", "raw", "a", "geometry", "0", "1"], true);
+    let pin = receipt["pin"].as_str().unwrap();
+    let mut b = f.read("a");
+    let end = b.len() - 12;
+    b[40] ^= 1;
+    let h = hash(b'T', &b[..144]);
+    b[end - 32..end].copy_from_slice(&h);
+    f.put("bad", &b);
+    let mut donor = Paged::open(&f.0.join("bad"), &repin(&b)).unwrap();
+    let mut base = Paged::open(&f.0.join("a"), pin)
+        .unwrap()
+        .reuse_verified_tiles();
+    let mut args = vec![
+        "splice",
+        "a",
+        pin,
+        "ok",
+        "0",
+        "512",
+        "a",
+        pin,
+        "0",
+        "512",
+        "--reuse-verified",
+    ];
+    f.run(&args, false);
+    args.push("--reuse-verified-donor");
+    assert_eq!(f.run(&args, true)["copied_without_decode"], 2);
+    let path = f.0.join("result");
+    assert!(base.splice(&path, 0..512, &mut donor, 0..512).is_err());
+    assert!(!path.exists());
+}
+
+#[test]
+fn maximum_index_is_bounded_and_lazy() {
+    use qatq::checkpoint::portable::living::paged::Paged;
+    use std::io::Write;
+    let f = Demo::new();
+    let geometry = f.read("geometry");
+    let mut root = vec![];
+    root.extend((1u64 << 21).to_le_bytes());
+    root.extend((1u32 << 22).to_le_bytes());
+    root.extend((geometry.len() as u32).to_le_bytes());
+    root.extend(geometry);
+    let page_size = 32 * 81u64;
+    let pages = 1 << 17;
+    for i in 1..=pages {
+        root.extend((i * page_size).to_le_bytes());
+        root.extend((i * 32).to_le_bytes());
+        root.extend([0u8; 32]);
+    }
+    root.extend((root.len() as u32).to_le_bytes());
+    root.extend(b"QATQPX01");
+    let path = f.0.join("sparse");
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(pages * page_size).unwrap();
+    file.write_all(&root).unwrap();
+    drop(file);
+    let mut reader = Paged::open(&path, &repin(&root)).unwrap();
+    assert_eq!(reader.raw_bytes(), 1 << 25);
+    assert!(reader.window(1, (1 << 21) - 1..1 << 21).is_err());
+    drop(reader);
+    root[8] = 1;
+    f.put("over", &root);
+    assert!(Paged::open(&f.0.join("over"), &repin(&root)).is_err());
+}
+
+#[test]
+fn racing_publications_have_one_complete_winner() {
+    use qatq::checkpoint::portable::living::paged::Paged;
+    let f = Demo::new();
+    let mut files = vec![];
+    for (name, value) in [("a", 1u8), ("b", 2u8)] {
+        f.put("raw", vec![value; 1 << 20]);
+        let r = f.run(&["pack", "raw", name, "geometry", "8", "2"], true);
+        files.push(Paged::open(&f.0.join(name), r["pin"].as_str().unwrap()).unwrap());
+    }
+    let out = &f.0.join("winner");
+    let gate = &std::sync::Barrier::new(2);
+    let outcomes = std::thread::scope(|s| {
+        let handles: Vec<_> = files
+            .iter_mut()
+            .map(|p| {
+                s.spawn(move || {
+                    gate.wait();
+                    p.restore(out, 4).is_ok()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_ne!(outcomes[0], outcomes[1]);
+    assert!(f.read("winner") == vec![if outcomes[0] { 1 } else { 2 }; 1 << 20]);
+    assert_eq!(fs::read_dir(&f.0).unwrap().count(), 5);
+}
+
+#[cfg(unix)]
+#[test]
+fn private_modes_and_symlink_isolation() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let f = Demo::new();
+    f.put("raw", [4; 8192]);
+    let r = f.run(&["pack", "raw", "a", "geometry", "0", "1"], true);
+    let pin = r["pin"].as_str().unwrap();
+    symlink("a", f.0.join("link")).unwrap();
+    f.run(&["verify", "link", pin, "1"], false);
+    f.run(&["restore", "a", pin, "link", "1"], false);
+    assert!(f.0.join("link").is_symlink());
+    f.run(&["restore", "a", pin, "out", "1"], true);
+    for file in ["a", "out"] {
+        assert_eq!(
+            fs::metadata(f.0.join(file)).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+}
+
+#[test]
+fn revisiting_evicted_pages_keeps_exact_stream_order() {
+    use qatq::checkpoint::portable::living::paged::Paged;
+    let f = Demo::new();
+    let layers: Vec<_> = (0..160).collect();
+    f.put(
+        "g",
+        json!({"identity":"a".repeat(64),"layers":layers,"heads":[0],"width":1,"dtype":"F16"})
+            .to_string(),
+    );
+    let raw: Vec<u8> = (0u16..320).flat_map(u16::to_le_bytes).collect();
+    f.put("raw", &raw);
+    let r = f.run(&["pack", "raw", "a", "g", "0", "4"], true);
+    let mut reader = Paged::open(&f.0.join("a"), r["pin"].as_str().unwrap()).unwrap();
+    let requests: Vec<_> = (0..256).map(|i| ((i % 10) * 32 + i % 32, 0..1)).collect();
+    reader.gather(&f.0.join("out"), &requests).unwrap();
+    let expected: Vec<u8> = requests
+        .iter()
+        .flat_map(|(i, _)| (*i as u16).to_le_bytes())
+        .collect();
+    assert_eq!(f.read("out"), expected);
+    for stream in [0, 256, 1, 257, 0, 319] {
+        assert_eq!(
+            reader.window(stream, 0..1).unwrap(),
+            (stream as u16).to_le_bytes()
+        );
+    }
 }

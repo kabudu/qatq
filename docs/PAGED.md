@@ -43,7 +43,7 @@ qatq paged restore session.px "$pin" recovered.raw 4
 cmp kv.raw recovered.raw
 ```
 
-The first number after geometry isolates an eight-token prefix per stream. Use zero to fill tiles from the start. The last number sets the worker count from 1 to 8. Start with one for small inputs. Compare four on larger files. A successful `cmp` prints nothing. Protect each pin in separate trusted storage. Never accept a pin from the same untrusted sender as the data.
+The first number after geometry isolates an eight-token prefix per stream. Use zero to fill tiles from the start. For streams up to 256 tokens the writer targets 128 rows after the prefix. Longer streams take the larger of 128 rows and the number of whole rows in 64 KiB. Every tile is capped at 256 KiB. The last tile can be shorter. The last number sets the worker count from 1 to 8. Start with one for small inputs. Compare four on larger files. A successful `cmp` prints nothing. Protect each pin in separate trusted storage. Never accept a pin from the same untrusted sender as the data.
 
 ### Inspect a few tokens
 
@@ -86,7 +86,7 @@ qatq paged restore compact.px "$(get_pin compact.json)" compact.raw 2
 cmp kv.raw compact.raw
 ```
 
-Edits use one worker. Complete selected tiles keep their compressed representation. By default the editor verifies encoded and decoded bytes of each reused tile. Append `--reuse-verified` only if **all** inputs were already verified and stayed immutable. This checks encoded commitments and frame structure but trusts the prior decoded hashes. Check `copied_without_decode` in the receipt. This option also applies to the splice donor. Removed tiles are outside the scope of an edit.
+Edits use one worker. Complete selected tiles keep their compressed representation. By default the editor verifies encoded and decoded bytes of each reused tile. Append `--reuse-verified` only if **all** inputs were already verified and stayed immutable. This checks encoded commitments and frame structure but trusts the prior decoded hashes. Check `copied_without_decode` in the receipt. For splice, supply both `--reuse-verified --reuse-verified-donor` in that order. Patch always decodes donor rows. Removed tiles are outside the scope of an edit.
 
 ### Call from Rust
 
@@ -97,5 +97,5 @@ From the repository root run `cargo run --release --example paged_window -- /pat
 - PX01 is a development format. Existing QATQ formats and defaults are unchanged. Older readers cannot open PX01. Input and output contain sensitive data. Use a private, trusted directory, immutable regular files and new destinations. There is no encryption, signature, tenant isolation or snapshot lock. Concurrent same-length writes to raw input cannot be detected reliably.
 - The raw limit is 128 GiB, with up to 4,194,304 tiles, 32 per page, a 256 KiB maximum row and tile size and 16 KiB geometry JSON. The prefix must fit one tile and the stream. Fragmentation and stride can reduce the effective capacity. A gather accepts up to 256 ranges and 128 GiB of output. Reserve disk space for both source and output.
 - Pages are addressed through an authenticated footer of at most 8 MiB. The reader validates the pin before parsing geometry, the table before using any offset, then both hashes on decode. Raw, joint byte-plane Zstd and literal low bytes plus a Zstd high plane are reversible for every 16-bit pattern.
-- Writers stage a private sibling file and publish without overwriting on success. A normal error removes the staged file. Pack and edit sync the staged file. Full restore matches LP01 and uses a buffered flush. Atomic publication does not guarantee durability after power loss. A killed process may leave a private temporary file.
+- Writers stage a private sibling file and publish without overwriting on success. A normal error removes the staged file. Pack, gather and edit sync the staged file. Full restore matches LP01 and uses a buffered flush. Atomic publication does not guarantee durability after power loss. A killed process may leave a private temporary file.
 - [Benchmark method, limitations and review log](../validation/checkpoint-v0.10.0/README.md)

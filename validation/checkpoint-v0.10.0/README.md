@@ -17,7 +17,7 @@ Neon challenged shifted edits, size accounting, memory and digest semantics. Cha
 
 ## M2 edits and M1 fixes
 
-Both round-trip and edit tests pass. Added new adversarial cases. Geometry::check restricts Precision to F16/Bf16 and returns 2 * width * heads. Root commits actual grid through page tables. Hash classes use separate domain tags. Gather caches the most recent decoded tile. Prefix is a writer hint. New high-plane-only frame competes with joint encoding. Source files must be immutable. Restored raw files use the same staged flush as LP01, with no power-loss durability guarantee. Outputs with copied records transfer authenticated encoded bytes and raw commitments, without fresh decoding of whole records. Use verify before adopting. No guarantee that edits preserve model semantics.
+Both round-trip and edit tests pass. Added new adversarial cases. Geometry::check restricts Precision to F16/Bf16 and returns 2 * width * heads. Root commits actual grid through page tables. Hash classes use separate domain tags. Gather caches the most recent decoded tile. Prefix is a writer hint. New high-plane-only frame competes with joint encoding. Source files must be immutable. Restored raw files use the same staged flush as LP01, with no power-loss durability guarantee. Before the M3 changes, outputs with copied records transferred authenticated encoded bytes and raw commitments, without fresh decoding of whole records. Use verify before adopting. No guarantee that edits preserve model semantics.
 
 ## M3 security, scale and feasibility
 
@@ -27,18 +27,33 @@ The first scale run mixed binaries across a format revision and the final range 
 
 [Prediction probe](predict.txt) columns give the directory, independent bytes, best lag predictor, best same-kind prior stream and a second capture as an external reference. All include a 72-byte entry and tag per tile. The prototype uses an optimistic minimum of raw, split and joint coding, adds four bytes per external reference and excludes root and base storage. The lag, preceding stream and separate-prompt predictors saved less than 1% even on that basis. No production predictor or cross-tenant references. Two prompts per model cannot establish performance across thousands of related sessions.
 
+## M4 follow-up
+
+Both handles must explicitly permit trusted reuse during splice. Patch always decodes the donor rows. A new sparse fixture exercises the maximum tile count and a corrupt page at that limit. The writer now targets at least 64 KiB or 128 rows subject to the 256 KiB cap to reduce excess decoding in short streams. The development version is 0.10.0. PX01 remains opt-in. The 3% full restore gate applies to one worker on each capture. Independent prefixes, shifted reads and tails must be reported even if slower.
+
+## M5 revised grid and full reads
+
+Neon challenged regressions on Qwen, where 164 tokens at 256 bytes per row still left all 156 non-prefix rows together. The failing test now includes that row width. Streams up to 256 tokens target 128 rows subject to the same byte cap. Full walks read one bounded page of payloads at once and share its bytes across workers. Opening rejects page spans too short for even two bytes per tile. The CLI requires explicit donor consent in addition to base consent for splice reuse. Patch donor bytes always go through normal decoding. Gather syncs its staged output.
+
+### Measurement protocol
+
+The v0.9.2 binary saves LP01 with zero overhead and runs its optimiser with a 2% budget, nine prefix requests per full restore. PX01 packs the same bytes directly. Compare actual file sizes to the LP01 budget. PX01 has no planner enforcing this budget. The same candidate-linked harness reads both formats, using the existing LP01 implementation. No cache eviction or CPU isolation. The host was shared and busy. The one-time save and planning timings include CLI startup and are descriptive only.
+
+Use 20 seeded shuffled paired trials after one discarded round. Each process warms up once then takes the median of three measurements. Compare the median paired time saving, with quartiles, separately from the absolute time medians. Full restores include opening, writing and atomic publication. Windows request eight tokens across every stream at offsets zero, 80 and the last eight on reused handles. Also measure opening a fresh handle for the prefix, then reading all rows via windows without file publication as a diagnostic. Check bytes outside each timer. The px and plain rows use one worker with an eight-token prefix or none respectively. The px4 row uses the same prefix file with four workers for full restores only. LP01 uses one worker. This comparison spends extra CPU parallelism. It does not establish a speedup at equal CPU cost.
+
 ## Reproduction
 
 Use macOS on Apple Silicon for the RSS commands. From v0.9.2 build the locked release CLI and copy it to target/base. Follow validation/checkpoint-v0.9.1/prepare.py for README and CHANGELOG capture directories in target. Check hashes against validation/checkpoint-v0.9.1/captures.txt. Use Python 3 with assertions enabled.
 
 ```sh
 V=validation/checkpoint-v0.10.0
+python3 "$V/verify_inputs.py"
 bash "$V/build.sh"
 bash "$V/predict.sh"
 python3 "$V/bench.py" >target/results.jsonl
 python3 "$V/report.py" target/results.jsonl
-python3 "$V/large.py"
+python3 "$V/large.py" 104
 python3 "$V/scale.py" 100
 ```
 
-The last command requires sparse file support. The large edit test needs about 2 GiB free. Neither test runs in CI.
+The last command requires sparse file support. The large edit test needs about 9 GiB free. Neither test runs in CI.

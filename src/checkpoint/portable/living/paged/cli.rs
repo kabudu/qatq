@@ -9,7 +9,8 @@ qatq paged splice FILE PIN OUT START END DONOR DONOR_PIN FROM TO
 qatq paged patch FILE PIN OUT START END DONOR DONOR_PIN
 qatq paged diff FILE PIN OTHER OTHER_PIN
 qatq paged repack FILE PIN OUT PREFIX
-Append --reuse-verified to slice, splice, patch or repack only for previously verified immutable inputs.
+For previously verified immutable inputs only, append --reuse-verified to slice, patch or repack.
+Splice requires both --reuse-verified --reuse-verified-donor for this shortcut.
 Use 0 for no prefix cut and 1 to 8 workers. End tokens are exclusive.";
 fn num<T: std::str::FromStr>(v: &str) -> Fallible<T> {
     v.parse().map_err(|_| "invalid number".into())
@@ -17,14 +18,18 @@ fn num<T: std::str::FromStr>(v: &str) -> Fallible<T> {
 #[doc(hidden)]
 pub fn run(args: &[String]) -> Fallible<()> {
     let mut a: Vec<_> = args.iter().map(String::as_str).collect();
-    let reuse = matches!(
+    let splice_reuse = matches!(
         a.as_slice(),
-        [
-            "slice" | "splice" | "patch" | "repack",
-            ..,
-            "--reuse-verified"
-        ]
+        ["splice", .., "--reuse-verified", "--reuse-verified-donor"]
     );
+    if splice_reuse {
+        a.pop();
+    }
+    let reuse = splice_reuse
+        || matches!(
+            a.as_slice(),
+            ["slice" | "patch" | "repack", .., "--reuse-verified"]
+        );
     if reuse {
         a.pop();
     }
@@ -40,7 +45,11 @@ pub fn run(args: &[String]) -> Fallible<()> {
             num(x)?..num(y)?
         )?),
         ["patch", f, p, o, a, b, d, q] => {
-            json!(open(f, p)?.patch(Path::new(o), num(a)?..num(b)?, &mut open(d, q)?)?)
+            json!(open(f, p)?.patch(
+                Path::new(o),
+                num(a)?..num(b)?,
+                &mut Paged::open(Path::new(d), q)?
+            )?)
         }
         ["diff", f, p, d, q] => json!(open(f, p)?.diff(&mut open(d, q)?)?),
         ["repack", f, p, o, n] => json!(open(f, p)?.repack(Path::new(o), num(n)?)?),

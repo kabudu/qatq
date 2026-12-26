@@ -37,4 +37,4 @@ def demo(d, binary):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
-        demo(Path(root), Path(sys.argv[1]).resolve() if len(sys.argv)>1 else shutil.which("qatq") or "qatq")
+        demo(Path(root), Path(shutil.which(sys.argv[1]) or sys.argv[1]).resolve() if len(sys.argv)>1 else shutil.which("qatq") or "qatq")

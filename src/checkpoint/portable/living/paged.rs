@@ -59,6 +59,16 @@ struct Shape {
     stride: usize,
     rows: u64,
 }
+// Keep narrow streams seekable, while amortizing index and I/O costs on
+// very small rows. Prefix cuts may be larger than the normal target.
+fn tile_rows(stride: usize, tokens: u64) -> usize {
+    let target = if tokens <= 256 {
+        128
+    } else {
+        (65536 / stride).max(128)
+    };
+    target.min(BLOCK / stride)
+}
 impl Shape {
     fn new(g: Geometry, tokens: u64) -> Fallible<Self> {
         let stride = g.check()?;
@@ -154,7 +164,7 @@ impl Paged {
             let next = u64_at(&d[8..]);
             let tiles = (count - i * PAGE).min(PAGE) as u64;
             if end > boundary
-                || end < offset + tiles * (ENTRY + 1) as u64
+                || end < offset + tiles * (ENTRY + 2) as u64
                 || end > offset + tiles * (ENTRY + BLOCK + 1) as u64
                 || next < rows + tiles
                 || next > shape.rows
@@ -182,7 +192,7 @@ impl Paged {
         })
     }
     /// Reuse complete tiles from independently verified, immutable sources.
-    /// The destination operation applies this policy to both splice inputs.
+    /// Splicing requires this opt-in on both handles to skip decoded checks.
     /// Encoded hashes are still checked. Fresh decoded verification is skipped.
     pub fn reuse_verified_tiles(mut self) -> Self {
         self.reuse = true;
@@ -260,8 +270,20 @@ impl Paged {
         Ok(tile)
     }
 }
-struct Tile {
-    bytes: Vec<u8>,
+// Full walks issue one positional payload read per authenticated page.
+// Queued tiles share that allocation. Window reads still fetch just one tile.
+struct PageBytes {
+    data: std::sync::Arc<Vec<u8>>,
+    range: Range<usize>,
+}
+impl std::ops::Deref for PageBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.data[self.range.clone()]
+    }
+}
+struct Tile<B = Vec<u8>> {
+    bytes: B,
     len: usize,
     raw: Hash,
     encoded: Hash,
@@ -308,6 +330,8 @@ impl Tile {
             raw: commitment(b'D', &raw),
         })
     }
+}
+impl<B: std::ops::Deref<Target = [u8]>> Tile<B> {
     fn validate(&self) -> Fallible<()> {
         if commitment(b'E', &self.bytes) != self.encoded {
             return Err("encoded digest mismatch".into());
@@ -548,8 +572,8 @@ impl Paged {
         }
         let tokens = shape.tokens;
         let rows = shape.rows;
-        let step = BLOCK / stride;
-        if prefix > step || prefix as u64 > tokens {
+        let step = tile_rows(stride, tokens);
+        if prefix > BLOCK / stride || prefix as u64 > tokens {
             return Err("prefix exceeds tile or stream".into());
         }
         let per_stream = (tokens - prefix as u64).div_ceil(step as u64) + u64::from(prefix > 0);
@@ -586,6 +610,8 @@ impl Paged {
     }
     fn walk(&mut self, jobs: usize, emit: impl FnMut(Vec<u8>) -> Fallible<()>) -> Fallible<()> {
         let mut i = 0;
+        let mut page = std::sync::Arc::new(Vec::new());
+        let mut start = 0;
         ordered(
             jobs,
             || {
@@ -593,8 +619,22 @@ impl Paged {
                     return Ok(None);
                 }
                 let r = self.table(i / PAGE)?[i % PAGE].clone();
+                if i % PAGE == 0 {
+                    start = r.offset;
+                    let len = (self.pages[i / PAGE].end - start) as usize;
+                    page = std::sync::Arc::new(read(&mut self.file, start, len)?);
+                }
+                let pos = (r.offset - start) as usize;
                 i += 1;
-                self.fetch(&r).map(Some)
+                Ok(Some(Tile {
+                    bytes: PageBytes {
+                        data: page.clone(),
+                        range: pos..pos + r.len,
+                    },
+                    len: (r.rows.end - r.rows.start) as usize * self.shape.stride,
+                    raw: r.raw,
+                    encoded: r.encoded,
+                }))
             },
             Tile::decode,
             emit,
@@ -606,7 +646,7 @@ impl Paged {
     /// Like LP01 restore_file, publish atomically without a persistence barrier.
     pub fn restore(&mut self, out: &Path, jobs: usize) -> Fallible<()> {
         write_staged(out, false, |f| {
-            let mut buffer = std::io::BufWriter::with_capacity(BLOCK, f);
+            let mut buffer = std::io::BufWriter::with_capacity(64 * 1024, f);
             self.walk(jobs, |v| buffer.write_all(&v).map_err(err))?;
             buffer.flush().map_err(err)
         })
@@ -674,10 +714,12 @@ impl Paged {
         }
         write_staged(out, false, |f| {
             let mut cache = None;
+            let mut buffer = std::io::BufWriter::with_capacity(64 * 1024, f);
             for (i, r) in requests {
-                self.read_rows(self.shape.range(*i, r.clone())?, &mut cache, f)?;
+                self.read_rows(self.shape.range(*i, r.clone())?, &mut cache, &mut buffer)?;
             }
-            f.sync_all().map_err(err)
+            buffer.flush().map_err(err)?;
+            buffer.get_ref().sync_all().map_err(err)
         })?;
         Ok(bytes)
     }

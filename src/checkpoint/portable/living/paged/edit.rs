@@ -96,7 +96,7 @@ impl Paged {
             self.tokens() - (replace.end - replace.start) + (take.end - take.start),
         )?;
         publish(out, shape, |w| {
-            w.reuse = self.reuse;
+            w.reuse = self.reuse && donor.reuse;
             for i in 0..self.geometry().layers.len() * 2 {
                 self.copy_rows(w, i, 0..replace.start)?;
                 donor.copy_rows(w, i, take.clone())?;
@@ -105,8 +105,8 @@ impl Paged {
             Ok(())
         })
     }
-    /// Preserve the original cuts for equal-length updates. Only affected
-    /// destination tiles and the corresponding donor windows are decoded.
+    /// Preserve the original cuts for equal-length updates. By default all selected tiles are verified. Only affected
+    /// destination tiles are re-encoded. Donor windows are always decoded.
     pub fn patch(&mut self, out: &Path, range: Range<u64>, donor: &mut Paged) -> Fallible<Receipt> {
         if self.geometry() != donor.geometry() || self.tokens() != donor.tokens() {
             return Err("patch requires matching shape and identity".into());
@@ -145,8 +145,8 @@ impl Paged {
     /// Rebuild the grid one decoded tile at a time, optionally isolating a prefix.
     pub fn repack(&mut self, out: &Path, prefix: usize) -> Fallible<Receipt> {
         let stride = self.shape.stride;
-        let step = BLOCK / stride;
-        if prefix > step || prefix as u64 > self.tokens() {
+        let step = tile_rows(stride, self.tokens());
+        if prefix > BLOCK / stride || prefix as u64 > self.tokens() {
             return Err("invalid prefix".into());
         }
         publish(out, self.shape.clone(), |w| {

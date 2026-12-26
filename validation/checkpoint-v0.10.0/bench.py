@@ -31,7 +31,7 @@ def measure(c,d):
         files[name]=(out,json.loads(body)["pin"])
     sizes={k:p.stat().st_size for k,(p,_) in files.items()}
     rows=[]
-    for i in range(13):
+    for i in range(21):
         row={}
         for name in rng.sample(["lp","px","plain","px4"],4):
             path,pin=files["px" if name=="px4" else name]
