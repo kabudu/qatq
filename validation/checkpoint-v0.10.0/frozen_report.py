@@ -1,4 +1,4 @@
-"""Paired warm results, positive means less time. Never pool individual captures."""
+"""Paired warm results, positive means less time. Summarize captures separately before taking medians."""
 import json
 from pathlib import Path
 from statistics import median, quantiles
@@ -24,6 +24,12 @@ def metrics(r):
         assert len(r["fresh"]) == len(full)
         assert all(len(t) == 4 and all(len(v) == 9 and min(v) > 0 for v in t) for t in r["fresh"])
         cols.extend(saved(r["fresh"],a,b,lambda t:t[i]) for i in range(9))
+        # Synthetic cost for a caller opening a new handle for every request.
+        # Pair the same permutation index across phases. This is not a trace.
+        def cold_handle(i, j):
+            v = r["fresh"][i][j]
+            return full[i][j][0] + 4*v[0] + 2*v[3] + 3*v[6]
+        cols.append([100*(1-cold_handle(i,a)/cold_handle(i,b)) for i in range(len(full))])
         yield name, cols
 
 
@@ -33,7 +39,7 @@ def main():
     rows = list(map(json.loads, Path(sys.argv[1]).read_text().splitlines()))
     refs = {r["name"]:r for r in map(json.loads,Path(__file__).with_name("planner.jsonl").read_text().splitlines())}
     assert len(rows) == 8 and {r["name"] for r in rows} == set(refs)
-    print("Paired time saved %, dedicated full | mix | mixed full | prefix | shifted | tail | unseen 17 | unseen 53 | 1st/2nd/3rd prefix, shifted, tail")
+    print("Paired time saved %, dedicated full | mix | mixed full | prefix | shifted | tail | unseen 17 | unseen 53 | 1st/2nd/3rd prefix, shifted, tail | estimated new-handle mix")
     totals = {}
     for r in rows:
         ref = refs[r["name"]]
