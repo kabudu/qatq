@@ -1,6 +1,6 @@
 # QATQ v0.10.0 working checklist
 
-See [final measurements](#confirmation-run) for the current 4 KiB tail layout. Earlier results document the design iterations.
+For workload-aware planning see [planner measurements](PLANNER.md#measurements). See [final measurements](#confirmation-run) for the current 4 KiB tail layout. Earlier results document the design iterations.
 
 - [x] Design review and baseline. Preserve existing formats and commands.
 - [x] Paged lossless KV files with bounded memory, parallel encoding and full restore plus verified token windows.
