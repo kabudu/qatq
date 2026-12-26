@@ -136,6 +136,61 @@ struct Page {
     rows: u64,
     hash: Hash,
 }
+// Per-handle results for repeated exact windows. Never cache an integrity
+// decision. A bounded queue of full digests avoids retaining first reads.
+#[derive(Default)]
+struct SmallWindows {
+    entries: std::collections::VecDeque<(Hash, Vec<u8>, bool)>,
+    seen: std::collections::VecDeque<Hash>,
+    bytes: usize,
+}
+
+impl SmallWindows {
+    const LIMIT: usize = 1 << 20;
+    const MAX_ENTRIES: usize = 256;
+    const MAX_TILE: usize = BLOCK / 16;
+
+    fn get(&mut self, encoded: &Hash, len: usize) -> Option<&[u8]> {
+        let (_, data, recent) = self
+            .entries
+            .iter_mut()
+            .find(|(hash, data, _)| hash == encoded && data.len() == len)?;
+        *recent = true;
+        Some(data)
+    }
+
+    fn remember(&mut self, encoded: Hash, bytes: &[u8]) {
+        let n = bytes.len();
+        if n > Self::MAX_TILE {
+            return;
+        }
+        let Some(slot) = self.seen.iter().position(|key| *key == encoded) else {
+            if self.seen.len() == 2 * Self::MAX_ENTRIES {
+                self.seen.pop_front();
+            }
+            self.seen.push_back(encoded);
+            return;
+        };
+        self.seen.remove(slot);
+        if self.get(&encoded, n).is_some() {
+            return;
+        }
+        // Second chance. At most one extra pass over recently used entries.
+        while self.bytes + n > Self::LIMIT || self.entries.len() >= Self::MAX_ENTRIES {
+            let Some((hash, old, recent)) = self.entries.pop_front() else {
+                return;
+            };
+            if recent {
+                self.entries.push_back((hash, old, false));
+            } else {
+                self.bytes -= old.len();
+            }
+        }
+        self.bytes += n;
+        self.entries.push_back((encoded, bytes.to_vec(), false));
+    }
+}
+
 /// A pinned root and up to sixteen cached page tables. Open checks the index root only.
 pub struct Paged {
     file: File,
@@ -143,6 +198,7 @@ pub struct Paged {
     pages: Vec<Page>,
     count: usize,
     cache: [Option<(usize, Vec<Record>)>; CACHED_TABLES],
+    windows: SmallWindows,
     input: Vec<u8>,
     planes: Vec<u8>,
     decoded: Vec<u8>,
@@ -210,6 +266,7 @@ impl Paged {
             pages,
             count,
             cache: std::array::from_fn(|_| None),
+            windows: SmallWindows::default(),
             input: vec![],
             planes: vec![],
             decoded: vec![],
@@ -846,19 +903,36 @@ impl Paged {
         }
         Ok(())
     }
-    fn decode_record(&mut self, tile: &Record, spare: Vec<u8>) -> Fallible<Vec<u8>> {
+    fn decode_record(
+        &mut self,
+        tile: &Record,
+        mut spare: Vec<u8>,
+        exact: bool,
+    ) -> Fallible<Vec<u8>> {
         if self.input.len() < tile.len {
             self.input.resize(tile.len, 0);
         }
         let bytes = &mut self.input[..tile.len];
         read_at(&mut self.file, tile.offset, bytes)?;
-        Tile {
+        let checked = Tile {
             bytes: &*bytes,
             len: (tile.rows.end - tile.rows.start) as usize * self.shape.stride,
             raw: tile.raw,
             encoded: tile.encoded,
         }
-        .decode(&mut self.planes, spare)
+        .validate()?;
+        let cacheable = exact && checked.len() <= SmallWindows::MAX_TILE && bytes[0] != 0;
+        if cacheable && let Some(hit) = self.windows.get(&tile.encoded, checked.len()) {
+            if commitment(b'D', hit) != tile.raw {
+                return Err("decoded digest mismatch".into());
+            }
+            return Ok(hit.to_vec());
+        }
+        checked.fill_validated(&mut self.planes, &mut spare)?;
+        if cacheable {
+            self.windows.remember(tile.encoded, &spare);
+        }
+        Ok(spare)
     }
     fn read_rows(
         &mut self,
@@ -878,7 +952,7 @@ impl Paged {
                     .take()
                     .map(|(_, buf)| buf)
                     .unwrap_or_else(|| std::mem::take(&mut self.decoded));
-                let data = self.decode_record(&tile, spare)?;
+                let data = self.decode_record(&tile, spare, false)?;
                 *cache = Some((tile.offset, data));
             }
             let to = tile.rows.end.min(rows.end);
@@ -900,7 +974,7 @@ impl Paged {
         let first = self.locate(r.start)?;
         if first.rows == r {
             // The caller can own the verified tile directly. No scratch copy.
-            return self.decode_record(&first, Vec::new());
+            return self.decode_record(&first, Vec::new(), true);
         }
         let mut out = Vec::with_capacity(bytes as usize);
         let mut cache = None;
@@ -1038,6 +1112,148 @@ mod tests {
             fixture(&[5; 512], 2).decode(&mut planes, output).unwrap(),
             [5; 512]
         );
+    }
+
+    #[test]
+    fn exact_window_storage_is_bounded_and_adapts() {
+        let mut cache = SmallWindows::default();
+        for n in [2, SmallWindows::MAX_TILE, 8192] {
+            let block = vec![7; n];
+            for i in 0..300u16 {
+                let key = commitment(b'E', &i.to_le_bytes());
+                for _ in 0..4 {
+                    cache.remember(key, &block);
+                }
+                assert!(cache.bytes <= SmallWindows::LIMIT);
+                assert!(cache.entries.len() <= SmallWindows::MAX_ENTRIES);
+                assert_eq!(
+                    cache.bytes,
+                    cache.entries.iter().map(|(_, v, _)| v.len()).sum::<usize>()
+                );
+                assert_eq!(
+                    cache
+                        .entries
+                        .iter()
+                        .filter(|(k, v, _)| *k == key && v.len() == n)
+                        .count(),
+                    1
+                );
+            }
+            assert!(cache.entries.iter().all(|(_, v, _)| v.len() == n));
+            assert_eq!(
+                cache.entries.len(),
+                SmallWindows::MAX_ENTRIES.min(SmallWindows::LIMIT / n)
+            );
+        }
+        cache.remember([0; 32], &vec![0; SmallWindows::LIMIT + 1]);
+        assert!(cache.get(&[0; 32], SmallWindows::LIMIT + 1).is_none());
+    }
+
+    #[test]
+    fn exact_window_second_chance_and_collisions() {
+        let mut cache = SmallWindows::default();
+        let data = vec![8; SmallWindows::MAX_TILE];
+        for i in 0..64 {
+            for _ in 0..2 {
+                cache.remember([i; 32], &data);
+            }
+        }
+        assert!(cache.get(&[0; 32], data.len()).is_some());
+        for _ in 0..2 {
+            cache.remember([64; 32], &data);
+        }
+        assert!(cache.get(&[0; 32], data.len()).is_some());
+        assert!(cache.get(&[1; 32], data.len()).is_none());
+        let mut key = [65; 32];
+        cache.remember(key, &data);
+        key[31] ^= 1;
+        cache.remember(key, &data);
+        assert!(cache.get(&key, data.len()).is_none());
+        for digest in [[65; 32], key] {
+            cache.remember(digest, &data);
+            assert!(cache.get(&digest, data.len()).is_some());
+        }
+        for i in 0..600u16 {
+            cache.remember(commitment(b'E', &i.to_le_bytes()), &data);
+        }
+        assert_eq!(cache.seen.len(), 2 * SmallWindows::MAX_ENTRIES);
+    }
+
+    #[test]
+    fn exact_admission_over_capacity_and_full_clock_rotation() {
+        let mut cache = SmallWindows::default();
+        let data = vec![2; 4096];
+        // An oversized sweep never admits a one-off entry, even on repeat.
+        for _ in 0..3 {
+            for i in 0..640u16 {
+                cache.remember(commitment(b'E', &i.to_le_bytes()), &data);
+            }
+            assert!(cache.entries.is_empty());
+            assert_eq!(cache.seen.len(), 512);
+        }
+        for i in 0..256u16 {
+            let hash = commitment(b'T', &i.to_le_bytes());
+            cache.remember(hash, &data);
+            cache.remember(hash, &data);
+            assert!(cache.get(&hash, data.len()).is_some());
+        }
+        assert!(cache.entries.iter().all(|e| e.2));
+        for _ in 0..2 {
+            cache.remember([17; 32], &data);
+        }
+        assert_eq!(cache.entries.len(), 256);
+        assert!(cache.entries.iter().all(|e| !e.2));
+        assert_eq!(cache.get(&[17; 32], data.len()), Some(data.as_slice()));
+    }
+
+    #[test]
+    fn exact_hits_recheck_source_and_decoded_bytes() {
+        let dir = std::env::temp_dir().join(format!("qatq-window-{}", getrandom::u64().unwrap()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("checkpoint");
+        let shape = Shape::new(
+            serde_json::from_str(&format!(
+                r#"{{"identity":"{}","layers":[0],"heads":[0],"width":4,"dtype":"F16"}}"#,
+                "0".repeat(64)
+            ))
+            .unwrap(),
+            512,
+        )
+        .unwrap();
+        let raw = vec![3; 4096];
+        for codec in 0..=2 {
+            let r = publish(&file, shape.clone(), |w| {
+                w.push(fixture(&raw, codec), false)?;
+                // Same payload, deliberately different authenticated raw commitment.
+                let mut other = fixture(&raw, codec);
+                other.raw[0] ^= 1;
+                w.push(other, false)
+            })
+            .unwrap();
+            let mut reader = Paged::open(&file, &r.pin).unwrap();
+            assert_eq!(reader.window(0, 0..512).unwrap(), raw);
+            assert!(reader.windows.entries.is_empty());
+            assert_eq!(reader.window(0, 0..512).unwrap(), raw);
+            if codec == 0 {
+                assert!(reader.windows.entries.is_empty() && reader.windows.seen.is_empty());
+                drop(reader);
+                std::fs::remove_file(&file).unwrap();
+                continue;
+            }
+            assert_eq!(reader.windows.entries.len(), 1);
+            assert!(reader.window(1, 0..512).is_err());
+            reader.windows.entries[0].1[0] ^= 1;
+            assert!(reader.window(0, 0..512).is_err());
+            reader.windows.entries[0].1[0] ^= 1;
+            assert_eq!(reader.window(0, 0..512).unwrap(), raw);
+            let mut bytes = std::fs::read(&file).unwrap();
+            bytes[2 * ENTRY + 1] ^= 1;
+            std::fs::write(&file, bytes).unwrap();
+            assert!(reader.window(0, 0..512).is_err());
+            drop(reader);
+            std::fs::remove_file(&file).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

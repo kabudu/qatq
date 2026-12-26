@@ -787,3 +787,30 @@ fn planner_can_trade_explicit_headroom_for_selective_reads() {
         }
     }
 }
+
+#[test]
+fn repeated_windows_larger_than_one_mib_preserve_every_stream() {
+    use qatq::checkpoint::portable::living::paged::Paged;
+    let f = Demo::new();
+    let layers: Vec<_> = (0..48).collect();
+    f.put(
+        "g",
+        json!({"identity":"a".repeat(64),"layers":layers,"heads":[0],"width":128,"dtype":"Bf16"})
+            .to_string(),
+    );
+    let mut raw = vec![0; 96 * 16384];
+    for (i, block) in raw.chunks_mut(16384).enumerate() {
+        for (j, word) in block.chunks_exact_mut(2).enumerate() {
+            word.copy_from_slice(&[j as u8, i as u8]);
+        }
+    }
+    f.put("raw", &raw);
+    let r = f.run(&["pack", "raw", "a", "g", "0", "1"], true);
+    assert_eq!(r["tiles"], 96);
+    let mut reader = Paged::open(&f.0.join("a"), r["pin"].as_str().unwrap()).unwrap();
+    for _ in 0..5 {
+        for (i, block) in raw.chunks_exact(16384).enumerate() {
+            assert_eq!(reader.window(i, 0..64).unwrap(), block);
+        }
+    }
+}

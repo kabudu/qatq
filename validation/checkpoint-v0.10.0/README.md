@@ -68,7 +68,7 @@ The [repeated-stream test](large.txt) expands the same captured Phi BF16 streams
 
 ### Review conclusions
 
-Keep both encoded and decoded checks on strict reads. Skipping the first would let altered encodings reach the decompressor. Index caching is bounded to eight page tables. The four timed captures have fewer than eight pages each, so direct-mapped cache collisions do not explain their latency. The ten-page eviction test checks correctness separately. No production migration, scheduling or runtime inference behavior is added.
+Keep both encoded and decoded checks on strict reads. Skipping the first would let altered encodings reach the decompressor. This earlier revision cached up to eight page tables. The [frozen comparison](FROZEN.md) tests sixteen. The four timed captures have fewer than eight pages each, so direct-mapped cache collisions do not explain their latency. The current eviction test checks twenty pages separately. No production migration, scheduling or runtime inference behavior is added.
 
 ### Local coverage
 
