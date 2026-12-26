@@ -45,6 +45,31 @@ cmp kv.raw recovered.raw
 
 The first number after geometry isolates an eight-token prefix per stream. Use zero to fill tiles from the start. For streams up to 256 tokens the writer targets 128 rows after the prefix. Longer streams take the larger of 128 rows and the number of whole rows in 64 KiB. If the remaining rows already need two tiles, the writer can grow the first to at most 64 KiB to leave about 4 KiB of whole rows in the last tile. This makes short tail reads cheaper without adding an index entry. Every tile is capped at 256 KiB. The last tile can be shorter. The last number sets the worker count from 1 to 8. Start with one for small inputs. Compare four on larger files. A successful `cmp` prints nothing. Protect each pin in separate trusted storage. Never accept a pin from the same untrusted sender as the data.
 
+### Choose cuts from a workload
+
+Suppose a debugger reads the first eight tokens four times, a middle window twice and the final 32 tokens three times per full restore. An offline plan can isolate those regions. Use the same raw file and geometry as above.
+
+```sh
+cat >workload.json <<'JSON'
+{"full_weight":1,"requests":[
+  {"start":0,"end":8,"weight":4},
+  {"start":37,"end":50,"weight":2},
+  {"start":65504,"end":65536,"weight":3}
+]}
+JSON
+qatq paged plan kv.raw planned.px geometry.json workload.json 8 4 >plan.json
+planned=$(get_pin plan.json)
+qatq paged restore planned.px "$planned" planned.raw 4
+cmp kv.raw planned.raw
+python3 -c 'import json; r=json.load(open("plan.json")); assert r["file_bytes"] <= r["budget_bytes"] <= r["baseline_bytes"]'
+```
+
+The arguments after the workload are the reference pack prefix and worker count. Without a byte limit the file cannot exceed the measured size of ordinary `pack` with that prefix. Append a positive integer to **replace** that limit with an explicit maximum in bytes. A larger limit lets the planner spend more space on extra cuts. No fitting candidate means an error with no publication. The selected grid can change the prefix cut. The result remains a regular PX01 file with its own pin. Repack onto matching grids before using metadata-only diff.
+
+Use a JSON profile of at most 64 KiB with up to 32 requests. Each half-open request has a positive integer weight and an optional zero-based `stream`. Omit it for all streams. Counts fit unsigned 32-bit integers. Set `full_weight` to zero for windows only. At least one weight must be positive. The Rust API is `Paged::plan` with `Workload` and `WindowRequest` in the paged module.
+
+Use planning when the checkpoint will be reused. It measures the reference pack and up to 11 alternatives, then replays the winner. Each is a full input pass. Alternative passes share a 4 GiB read allowance with a minimum of one pass for larger inputs. Keep the input immutable. Ordinary pack remains the faster starting point for one-off writes. The shared cuts apply across streams. The score estimates bytes read, hashed and decompressed with a fixed per-tile allowance. Lower scores do not guarantee lower latency. Compare real traffic, including requests outside your profile. The receipt includes selected boundaries in `cuts`, row spacing in `max_rows`, and decimal work estimates in `baseline_cost` and `selected_cost`. The reference prefix can exceed the normal spacing. See [measurements and limitations](../validation/checkpoint-v0.10.0/PLANNER.md).
+
 ### Inspect a few tokens
 
 A debugger needs the first eight K rows and the last two V rows. Stream numbers start at zero in K,V order for each layer. The end token is exclusive. Gather writes one raw result in request order. Slice instead creates a reusable checkpoint over the same token interval in every stream.

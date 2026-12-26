@@ -12,7 +12,7 @@ binary = Path(sys.argv[1]).resolve(strict=True)
 assert binary.name == "qatq"
 env = dict(os.environ, PATH=str(binary.parent) + os.pathsep + os.environ["PATH"])
 blocks = re.findall(r"```sh\n(.*?)\n```", (root/"docs/PAGED.md").read_text(), re.S)
-assert len(blocks) == 4
+assert len(blocks) == 5
 with tempfile.TemporaryDirectory() as work:
     result = subprocess.check_output(["sh", "-ec", "\n".join(blocks)], cwd=work, env=env)
     reports = [json.loads(line) for line in result.splitlines()]

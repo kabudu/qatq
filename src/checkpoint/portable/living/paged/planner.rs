@@ -97,6 +97,9 @@ impl Workload {
         if grids[0].count(s) > MAX_TILES as u64 {
             return Err("baseline exceeds tile limit".into());
         }
+        // Limit extra work to 4 GiB of candidate reads or one alternative
+        // for larger inputs. Baseline and final replay are always separate.
+        let limit = 1 + ((4u64 << 30) / s.bytes()).clamp(1, (MAX_GRIDS - 1) as u64) as usize;
         let mut add = |mut cuts: Vec<u64>| {
             cuts.retain(|&x| x > 0 && x < s.tokens);
             cuts.sort_unstable();
@@ -106,12 +109,10 @@ impl Workload {
                 step: max,
                 baseline: false,
             };
-            if grids.len() < MAX_GRIDS && !grids.contains(&g) && g.count(s) <= MAX_TILES as u64 {
+            if grids.len() < limit && !grids.contains(&g) && g.count(s) <= MAX_TILES as u64 {
                 grids.push(g);
             }
         };
-        add(vec![]);
-        add(vec![prefix as u64]);
         // Try the complete set and the envelope of nested requests first.
         let mut req: Vec<_> = self.requests.iter().collect();
         req.sort_by_key(|r| {
@@ -124,7 +125,13 @@ impl Workload {
                     },
             )
         });
-        add(req.iter().flat_map(|r| [r.start, r.end]).collect());
+        let all: Vec<_> = req.iter().flat_map(|r| [r.start, r.end]).collect();
+        add(all.clone());
+        add(vec![]);
+        add(vec![prefix as u64]);
+        let mut anchored = all;
+        anchored.push(prefix as u64);
+        add(anchored);
         let mut envelope = vec![];
         if let Some(end) = req.iter().filter(|r| r.start == 0).map(|r| r.end).max() {
             envelope.push(end);
@@ -138,14 +145,19 @@ impl Workload {
             envelope.push(start);
         }
         add(envelope.clone());
-        let mut cumulative = vec![];
+        // Spread the remaining candidate slots across all weight ranks.
+        // Every request contributes to every score even if cuts are limited.
+        for n in 1..=6 {
+            let count = (req.len() * n).div_ceil(6);
+            let mut cuts = vec![prefix as u64];
+            cuts.extend(req.iter().take(count).flat_map(|r| [r.start, r.end]));
+            add(cuts);
+        }
         for r in req {
-            cumulative.extend([r.start, r.end]);
-            add(cumulative.clone());
-            add(vec![r.start, r.end]);
             let mut combined = envelope.clone();
             combined.extend([r.start, r.end]);
             add(combined);
+            add(vec![r.start, r.end]);
         }
         Ok(grids)
     }
@@ -216,16 +228,16 @@ impl Search<'_> {
                 let start = consumed % s.tokens;
                 let end = start + (t.len / s.stride) as u64;
                 let stream = (consumed / s.tokens) as usize;
-                let weight = u128::from(self.profile.full_weight)
-                    + self
-                        .profile
-                        .requests
-                        .iter()
-                        .filter(|r| {
-                            r.stream.is_none_or(|i| i == stream) && r.start < end && r.end > start
-                        })
-                        .map(|r| u128::from(r.weight))
-                        .sum::<u128>();
+                let full = u128::from(self.profile.full_weight);
+                let weight = self
+                    .profile
+                    .requests
+                    .iter()
+                    .filter(|r| {
+                        r.stream.is_none_or(|i| i == stream) && r.start < end && r.end > start
+                    })
+                    .map(|r| u128::from(r.weight))
+                    .sum::<u128>();
                 let inflate = match t.bytes[0] {
                     0 => 0,
                     2 => t.len / 2,
@@ -233,7 +245,8 @@ impl Search<'_> {
                 };
                 // A work estimate, not nanoseconds. Both hashes, inflation and
                 // a fixed per-record allowance for I/O and decoder setup.
-                cost += weight * (t.len + t.bytes.len() + inflate + 4096) as u128;
+                let work = (t.len + t.bytes.len() + inflate) as u128;
+                cost += weight * (work + 4096) + full * (work + 512);
                 bytes += t.bytes.len() as u64;
                 sequence.update(index.to_le_bytes());
                 sequence.update((t.len as u64).to_le_bytes());
@@ -258,7 +271,8 @@ impl Search<'_> {
 }
 impl Paged {
     /// Plan and atomically publish a PX01 file from immutable raw data.
-    /// The budget is the smaller of max_bytes and the actual pack size.
+    /// Without a byte limit, the actual pack size is the hard ceiling.
+    /// A caller-supplied ceiling can explicitly allow larger or smaller files.
     pub fn plan(
         input: &Path,
         out: &Path,
@@ -290,7 +304,7 @@ impl Paged {
             meta,
         };
         let base = search.measure(&mut file, &grids[0], |_| Ok(()))?;
-        let budget = base.bytes.min(max_bytes.unwrap_or(u64::MAX));
+        let budget = max_bytes.unwrap_or(base.bytes);
         let baseline_bytes = base.bytes;
         let baseline_cost = base.cost.to_string();
         let digest = base.raw;
@@ -309,23 +323,7 @@ impl Paged {
             }
         }
         let (grid, expected) = best.ok_or("no candidate fits byte budget")?;
-        let output = publish_checked(
-            out,
-            shape.clone(),
-            |w| {
-                let actual = search.measure(&mut file, grid, |t| w.push(t, false))?;
-                if actual != expected {
-                    return Err("planner replay mismatch".into());
-                }
-                Ok(())
-            },
-            |receipt| {
-                if receipt.file_bytes != expected.bytes || receipt.file_bytes > budget {
-                    return Err("planner size mismatch".into());
-                }
-                Ok(())
-            },
-        )?;
+        let output = search.replay(&mut file, out, grid, &expected, budget)?;
         Ok(PlanReceipt {
             output,
             baseline_bytes,
@@ -337,5 +335,101 @@ impl Paged {
             baseline_cost,
             selected_cost: expected.cost.to_string(),
         })
+    }
+}
+
+impl Search<'_> {
+    fn replay(
+        &self,
+        file: &mut File,
+        out: &Path,
+        grid: &Grid,
+        expected: &Measurement,
+        budget: u64,
+    ) -> Fallible<Receipt> {
+        publish_checked(
+            out,
+            self.shape.clone(),
+            |w| {
+                let actual = self.measure(file, grid, |t| w.push(t, false))?;
+                if &actual != expected {
+                    return Err("planner replay mismatch".into());
+                }
+                Ok(())
+            },
+            |receipt| {
+                if receipt.file_bytes != expected.bytes || receipt.file_bytes > budget {
+                    return Err("planner size mismatch".into());
+                }
+                Ok(())
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn replay_fails_closed_on_same_length_changes_and_size_mismatch() {
+        let dir = std::env::temp_dir().join(format!("qatq-plan-{}", getrandom::u64().unwrap()));
+        std::fs::create_dir(&dir).unwrap();
+        let input = dir.join("raw");
+        let output = dir.join("result");
+        let shape = Shape::new(
+            serde_json::from_str(&format!(
+                r#"{{"identity":"{}","layers":[0],"heads":[0],"width":4,"dtype":"F16"}}"#,
+                "0".repeat(64)
+            ))
+            .unwrap(),
+            512,
+        )
+        .unwrap();
+        let profile = Workload {
+            full_weight: 1,
+            requests: vec![],
+        };
+        let search = Search {
+            shape: &shape,
+            profile: &profile,
+            jobs: 2,
+            meta: serde_json::to_vec(&shape.geometry).unwrap().len(),
+        };
+        let grid = &profile.grids(&shape, 8).unwrap()[1];
+        std::fs::write(&input, [1; 8192]).unwrap();
+        let mut file = open_regular(&input).unwrap();
+        let mut m = search.measure(&mut file, grid, |_| Ok(())).unwrap();
+        std::fs::write(&input, [2; 8192]).unwrap();
+        assert_eq!(
+            search
+                .replay(&mut file, &output, grid, &m, m.bytes)
+                .unwrap_err(),
+            "planner replay mismatch"
+        );
+        assert!(!output.exists());
+        std::fs::write(&input, [1; 8192]).unwrap();
+        m.sequence[0] ^= 1;
+        assert!(
+            search
+                .replay(&mut file, &output, grid, &m, m.bytes)
+                .is_err()
+        );
+        m.sequence[0] ^= 1;
+        assert_eq!(
+            search
+                .replay(&mut file, &output, grid, &m, m.bytes - 1)
+                .unwrap_err(),
+            "planner size mismatch"
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(
+            search
+                .replay(&mut file, &output, grid, &m, m.bytes)
+                .unwrap()
+                .file_bytes,
+            m.bytes
+        );
+        drop(file);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

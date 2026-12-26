@@ -707,3 +707,71 @@ fn offline_plan_is_bounded_reproducible_and_atomic() {
         false,
     );
 }
+
+#[test]
+fn planner_can_trade_explicit_headroom_for_selective_reads() {
+    let f = Demo::new();
+    let mut raw = vec![0; 16 * 4096];
+    getrandom::fill(&mut raw).unwrap();
+    f.put("raw", &raw);
+    f.put(
+        "profile",
+        json!({"full_weight":1,"requests":[{"start":79,"end":91,"weight":u32::MAX}]}).to_string(),
+    );
+    let base = f.run(
+        &["plan", "raw", "strict", "geometry", "profile", "0", "2"],
+        true,
+    );
+    let loose = f.run(
+        &[
+            "plan", "raw", "loose", "geometry", "profile", "0", "2", "70000",
+        ],
+        true,
+    );
+    assert_eq!(loose["cuts"], json!([79, 91]));
+    assert_eq!(loose["budget_bytes"], 70000);
+    assert!(loose["file_bytes"].as_u64().unwrap() > base["file_bytes"].as_u64().unwrap());
+    assert!(
+        loose["selected_cost"]
+            .as_str()
+            .unwrap()
+            .parse::<u128>()
+            .unwrap()
+            < base["selected_cost"]
+                .as_str()
+                .unwrap()
+                .parse::<u128>()
+                .unwrap()
+    );
+    f.run(
+        &[
+            "restore",
+            "loose",
+            loose["pin"].as_str().unwrap(),
+            "copy",
+            "2",
+        ],
+        true,
+    );
+    assert_eq!(f.read("copy"), raw);
+    // An unnecessary prefix on incompressible data costs an extra record per stream.
+    let cap = base["file_bytes"].to_string();
+    let tighter = f.run(
+        &[
+            "plan", "raw", "tight", "geometry", "profile", "8", "1", &cap,
+        ],
+        true,
+    );
+    assert!(tighter["file_bytes"].as_u64().unwrap() < tighter["baseline_bytes"].as_u64().unwrap());
+    #[cfg(unix)]
+    {
+        for name in ["raw", "profile", "geometry"] {
+            std::os::unix::fs::symlink(name, f.0.join(format!("{name}.link"))).unwrap();
+            let mut args = ["plan", "raw", "fail", "geometry", "profile", "0", "1"];
+            let link = format!("{name}.link");
+            let pos = args.iter().position(|v| *v == name).unwrap();
+            args[pos] = &link;
+            f.run(&args, false);
+        }
+    }
+}
