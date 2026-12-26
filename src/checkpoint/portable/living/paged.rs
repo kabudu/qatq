@@ -231,41 +231,51 @@ impl Paged {
     pub fn raw_bytes(&self) -> u64 {
         self.shape.bytes()
     }
+    fn parse_table(&self, i: usize, b: &[u8], records: &mut Vec<Record>) -> Fallible<()> {
+        let page = &self.pages[i];
+        let (mut pos, mut row) = if i == 0 {
+            (0, 0)
+        } else {
+            (self.pages[i - 1].end, self.pages[i - 1].rows)
+        };
+        let size = (self.count - i * PAGE).min(PAGE) * ENTRY;
+        if b.len() != size {
+            return Err("invalid table size".into());
+        }
+        if commitment(b'T', b) != page.hash {
+            return Err("page table digest mismatch".into());
+        }
+        pos += size as u64;
+        records.clear();
+        for e in b.chunks_exact(ENTRY) {
+            let n = u32_at(e);
+            let len = u32_at(&e[4..]);
+            self.shape.check_tile(row, n)?;
+            if !(2..=1 + n * self.shape.stride).contains(&len) {
+                return Err("invalid payload length".into());
+            }
+            records.push(Record {
+                rows: row..row + n as u64,
+                offset: pos,
+                len,
+                encoded: e[8..40].try_into().unwrap(),
+                raw: e[40..].try_into().unwrap(),
+            });
+            row += n as u64;
+            pos += len as u64;
+        }
+        if pos != page.end || row != page.rows {
+            return Err("inexact page coverage".into());
+        }
+        Ok(())
+    }
     fn table(&mut self, i: usize) -> Fallible<&[Record]> {
         if self.cache[i % 8].as_ref().map(|c| c.0) != Some(i) {
-            let page = &self.pages[i];
-            let (mut pos, mut row) = if i == 0 {
-                (0, 0)
-            } else {
-                (self.pages[i - 1].end, self.pages[i - 1].rows)
-            };
+            let pos = if i == 0 { 0 } else { self.pages[i - 1].end };
             let size = (self.count - i * PAGE).min(PAGE) * ENTRY;
             let b = read(&mut self.file, pos, size)?;
-            if commitment(b'T', &b) != page.hash {
-                return Err("page table digest mismatch".into());
-            }
-            pos += size as u64;
             let mut records = Vec::with_capacity(PAGE);
-            for e in b.chunks_exact(ENTRY) {
-                let n = u32_at(e);
-                let len = u32_at(&e[4..]);
-                self.shape.check_tile(row, n)?;
-                if !(2..=1 + n * self.shape.stride).contains(&len) {
-                    return Err("invalid payload length".into());
-                }
-                records.push(Record {
-                    rows: row..row + n as u64,
-                    offset: pos,
-                    len,
-                    encoded: e[8..40].try_into().unwrap(),
-                    raw: e[40..].try_into().unwrap(),
-                });
-                row += n as u64;
-                pos += len as u64;
-            }
-            if pos != page.end || row != page.rows {
-                return Err("inexact page coverage".into());
-            }
+            self.parse_table(i, &b, &mut records)?;
             self.cache[i % 8] = Some((i, records));
         }
         Ok(&self.cache[i % 8].as_ref().unwrap().1)
@@ -369,10 +379,20 @@ impl Tile {
 use checked::CheckedTile;
 mod checked {
     use super::*;
+
+    fn decompress(frame: &[u8], dst: &mut [u8]) -> Fallible<()> {
+        if zstd_decompress_into(frame, dst).map_err(err)? != dst.len() {
+            return Err("invalid decoded frame length".into());
+        }
+        Ok(())
+    }
     impl<B: std::ops::Deref<Target = [u8]>> Tile<B> {
         pub(super) fn validate(self) -> Fallible<CheckedTile<B>> {
             if commitment(b'E', &self.bytes) != self.encoded {
                 return Err("encoded digest mismatch".into());
+            }
+            if !self.len.is_multiple_of(2) {
+                return Err("invalid 16-bit tile length".into());
             }
             match &self.bytes[..] {
                 [0, ..] if self.len + 1 == self.bytes.len() => (),
@@ -406,39 +426,37 @@ mod checked {
             planes: &mut Vec<u8>,
             out: &mut Vec<u8>,
         ) -> Fallible<()> {
-            if self.0.bytes[0] == 0 {
-                out.clear();
-                out.extend_from_slice(&self.0.bytes[1..]);
-            } else {
-                let prefix = if self.0.bytes[0] == 2 {
-                    self.0.len / 2
-                } else {
-                    0
-                };
-                let (literal, frame) = self.0.bytes[1..].split_at(prefix);
-                let n = self.0.len - prefix;
-                if planes.len() < n {
-                    planes.resize(n, 0);
+            out.resize(self.len(), 0);
+            self.decode_private(planes, out)
+                .inspect_err(|_| out.clear())
+        }
+
+        // Scratch may contain unauthenticated bytes on error. Only emit on success.
+        pub(super) fn decode_private(&self, planes: &mut Vec<u8>, out: &mut [u8]) -> Fallible<()> {
+            let (codec, data) = self.0.bytes.split_first().unwrap();
+            let n = self.len();
+            if out.len() != n {
+                return Err("invalid tile destination length".into());
+            }
+            match codec {
+                0 => out.copy_from_slice(data),
+                1 => {
+                    if planes.len() < n {
+                        planes.resize(n, 0);
+                    }
+                    let split = &mut planes[..n];
+                    decompress(data, split)?;
+                    let (lo, hi) = split.split_at(n / 2);
+                    crate::fast_paths::untranspose_u16_le_into(hi, lo, false, out);
                 }
-                let split = &mut planes[..n];
-                let written = zstd_decompress_into(frame, split).map_err(|e| {
-                    out.clear();
-                    err(e)
-                })?;
-                if written != n {
-                    out.clear();
-                    return Err("invalid decoded frame length".into());
+                2 => {
+                    let (lo, frame) = data.split_at(n / 2);
+                    decompress(frame, &mut out[n / 2..])?;
+                    crate::fast_paths::untranspose_u16_le_from_tail(lo, false, out);
                 }
-                let (lo, hi) = if prefix == 0 {
-                    split.split_at(n / 2)
-                } else {
-                    (literal, &split[..])
-                };
-                out.resize(self.0.len, 0);
-                crate::fast_paths::untranspose_u16_le_into(hi, lo, false, out);
+                _ => unreachable!("validated codec"),
             }
             if commitment(b'D', out) != self.0.raw {
-                out.clear();
                 return Err("decoded digest mismatch".into());
             }
             Ok(())
@@ -697,6 +715,51 @@ impl Paged {
             Ok(())
         })
     }
+    // A serial reader can borrow the authenticated page and write directly
+    // into private batches. No shared ownership or second output copy needed.
+    fn walk_serial<const BATCH: usize>(
+        &mut self,
+        mut emit: impl FnMut(&[u8]) -> Fallible<()>,
+    ) -> Fallible<()> {
+        const { assert!(BATCH >= BLOCK) };
+        let mut batch = vec![0; self.raw_bytes().min(BATCH as u64) as usize];
+        let mut used = 0;
+        let mut planes = Vec::new();
+        let mut input = Vec::new();
+        let mut records = Vec::with_capacity(PAGE);
+        let mut start = 0;
+        for page in 0..self.pages.len() {
+            // open() bounds the complete page before any allocation or slicing.
+            let table_len = (self.count - page * PAGE).min(PAGE) * ENTRY;
+            let size = (self.pages[page].end - start) as usize;
+            if input.len() < size {
+                input.resize(size, 0);
+            }
+            read_at(&mut self.file, start, &mut input[..size])?;
+            let stride = self.shape.stride;
+            self.parse_table(page, &input[..table_len], &mut records)?;
+            for r in &records {
+                let pos = (r.offset - start) as usize;
+                let len = (r.rows.end - r.rows.start) as usize * stride;
+                if used + len > batch.len() {
+                    emit(&batch[..used])?;
+                    used = 0;
+                }
+                Tile {
+                    bytes: &input[pos..pos + r.len],
+                    len,
+                    raw: r.raw,
+                    encoded: r.encoded,
+                }
+                .validate()?
+                .decode_private(&mut planes, &mut batch[used..used + len])?;
+                used += len;
+            }
+            start = self.pages[page].end;
+        }
+        emit(&batch[..used])
+    }
+
     fn walk(&mut self, jobs: usize, mut emit: impl FnMut(&[u8]) -> Fallible<()>) -> Fallible<()> {
         let mut i = 0;
         let mut page = std::sync::Arc::new(Vec::new());
@@ -740,11 +803,17 @@ impl Paged {
         )
     }
     pub fn verify(&mut self, jobs: usize) -> Fallible<()> {
+        if jobs == 1 {
+            return self.walk_serial::<BLOCK>(|_| Ok(()));
+        }
         self.walk(jobs, |_| Ok(()))
     }
     /// Like LP01 restore_file, publish atomically without a persistence barrier.
     pub fn restore(&mut self, out: &Path, jobs: usize) -> Fallible<()> {
         write_staged(out, false, |f| {
+            if jobs == 1 {
+                return self.walk_serial::<{ 4 * BLOCK }>(|v| f.write_all(v).map_err(err));
+            }
             let mut buffer = std::io::BufWriter::with_capacity(BLOCK, f);
             self.walk(jobs, |v| buffer.write_all(v).map_err(err))?;
             buffer.flush().map_err(err)
@@ -941,6 +1010,74 @@ mod tests {
             fixture(&[5; 512], 2).decode(&mut planes, output).unwrap(),
             [5; 512]
         );
+    }
+
+    #[test]
+    fn private_decode_requires_exact_even_lengths() {
+        for codec in 0..=2 {
+            let mut tile = fixture(&[1; 16], codec);
+            tile.len = 15;
+            assert!(tile.validate().is_err());
+            let checked = fixture(&[1; 16], codec).validate().unwrap();
+            assert!(checked.decode_private(&mut vec![], &mut [0; 14]).is_err());
+        }
+    }
+
+    #[test]
+    fn serial_batches_reuse_dirty_pages_and_isolate_final_digest_failure() {
+        let dir = std::env::temp_dir().join(format!("qatq-batches-{}", getrandom::u64().unwrap()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("checkpoint");
+        let out = dir.join("result");
+        // Each stream has 33 tiles. V starts partway through page two.
+        let lengths = [32776usize; 16]
+            .into_iter()
+            .chain([65544; 17])
+            .collect::<Vec<_>>();
+        let tokens = lengths.iter().sum::<usize>() / 8;
+        let shape = Shape::new(
+            serde_json::from_str(&format!(
+                r#"{{"identity":"{}","layers":[0],"heads":[0],"width":4,"dtype":"F16"}}"#,
+                "0".repeat(64)
+            ))
+            .unwrap(),
+            tokens as u64,
+        )
+        .unwrap();
+        for corrupt in [false, true] {
+            let mut raw = Vec::new();
+            let receipt = publish(&file, shape.clone(), |writer| {
+                for (i, &len) in lengths.iter().chain(&lengths).enumerate() {
+                    let start = raw.len();
+                    raw.extend((0..len).map(|j| ((j + i) % 251) as u8));
+                    let mut tile = fixture(&raw[start..], (i % 3) as u8);
+                    if corrupt && i == 65 {
+                        tile.raw[0] ^= 1;
+                    }
+                    writer.push(tile, false)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+            let mut reader = Paged::open(&file, &receipt.pin).unwrap();
+            if corrupt {
+                assert_eq!(
+                    reader.restore(&out, 1).unwrap_err(),
+                    "decoded digest mismatch"
+                );
+                assert!(reader.verify(1).is_err());
+                assert!(!out.exists());
+            } else {
+                reader.verify(1).unwrap();
+                reader.restore(&out, 1).unwrap();
+                assert_eq!(std::fs::read(&out).unwrap(), raw);
+                std::fs::remove_file(&out).unwrap();
+            }
+            drop(reader);
+            std::fs::remove_file(&file).unwrap();
+        }
+        // Fails if any staging files remain.
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

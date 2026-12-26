@@ -73,6 +73,9 @@ fn exact_and_isolated() {
     data[end - root - 1] ^= 1;
     f.put("bad", data);
     f.run(&["restore", "bad", p, "fail", "4"], false);
+    f.run(&["restore", "bad", p, "fail", "1"], false);
+    assert!(!f.0.join("fail").exists());
+    f.run(&["verify", "bad", p, "1"], false);
     f.run(&["gather", "bad", p, "prefix", "0:0:8"], true);
     f.run(&["verify", "bad", p, "2"], false);
     f.run(
