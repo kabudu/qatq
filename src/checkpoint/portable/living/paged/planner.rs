@@ -39,6 +39,7 @@ struct Grid {
     cuts: Vec<u64>,
     step: usize,
     baseline: bool,
+    reference_grid: bool,
 }
 impl Grid {
     fn end(&self, pos: u64, tokens: u64) -> u64 {
@@ -47,7 +48,7 @@ impl Grid {
             .get(self.cuts.partition_point(|&x| x <= pos))
             .copied()
             .unwrap_or(tokens);
-        if self.baseline && pos == 0 && !self.cuts.is_empty() {
+        if self.reference_grid && pos == 0 && !self.cuts.is_empty() {
             next
         } else {
             next.min(pos + self.step as u64)
@@ -58,7 +59,7 @@ impl Grid {
         let mut count = 0;
         for end in self.cuts.iter().copied().chain([s.tokens]) {
             if end > start {
-                count += if self.baseline && start == 0 && !self.cuts.is_empty() {
+                count += if self.reference_grid && start == 0 && !self.cuts.is_empty() {
                     1
                 } else {
                     (end - start).div_ceil(self.step as u64)
@@ -93,6 +94,7 @@ impl Workload {
             },
             step: tile_rows(s.stride, s.tokens, prefix),
             baseline: true,
+            reference_grid: true,
         }];
         if grids[0].count(s) > MAX_TILES as u64 {
             return Err("baseline exceeds tile limit".into());
@@ -100,6 +102,12 @@ impl Workload {
         // Limit extra work to 4 GiB of candidate reads or one alternative
         // for larger inputs. Baseline and final replay are always separate.
         let limit = 1 + ((4u64 << 30) / s.bytes()).clamp(1, (MAX_GRIDS - 1) as u64) as usize;
+        // Try the existing grid with the alternate high-plane strategy too.
+        if limit >= 5 {
+            let mut reference = grids[0].clone();
+            reference.baseline = false;
+            grids.push(reference);
+        }
         let mut add = |mut cuts: Vec<u64>| {
             cuts.retain(|&x| x > 0 && x < s.tokens);
             cuts.sort_unstable();
@@ -108,6 +116,7 @@ impl Workload {
                 cuts,
                 step: max,
                 baseline: false,
+                reference_grid: false,
             };
             if grids.len() < limit && !grids.contains(&g) && g.count(s) <= MAX_TILES as u64 {
                 grids.push(g);
@@ -126,12 +135,6 @@ impl Workload {
             )
         });
         let all: Vec<_> = req.iter().flat_map(|r| [r.start, r.end]).collect();
-        add(all.clone());
-        add(vec![]);
-        add(vec![prefix as u64]);
-        let mut anchored = all;
-        anchored.push(prefix as u64);
-        add(anchored);
         let mut envelope = vec![];
         if let Some(end) = req.iter().filter(|r| r.start == 0).map(|r| r.end).max() {
             envelope.push(end);
@@ -144,7 +147,23 @@ impl Workload {
         {
             envelope.push(start);
         }
+        // With only one alternative, prefer a less fragmented envelope.
+        // For interior-only traffic isolate the most heavily weighted request.
+        if limit == 2 {
+            if envelope.is_empty()
+                && let Some(r) = req.first()
+            {
+                envelope.extend([r.start, r.end]);
+            }
+            add(envelope.clone());
+        }
+        add(all.clone());
+        add(vec![]);
         add(envelope.clone());
+        add(vec![prefix as u64]);
+        let mut anchored = all;
+        anchored.push(prefix as u64);
+        add(anchored);
         // Spread the remaining candidate slots across all weight ranks.
         // Every request contributes to every score even if cuts are limited.
         for n in 1..=6 {
@@ -370,6 +389,44 @@ impl Search<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn large_inputs_prioritize_the_outer_windows() {
+        let shape = Shape::new(
+            serde_json::from_str(&format!(
+                r#"{{"identity":"{}","layers":[0],"heads":[0],"width":4,"dtype":"F16"}}"#,
+                "0".repeat(64)
+            ))
+            .unwrap(),
+            (1 << 27) + 1,
+        )
+        .unwrap();
+        let profile = Workload {
+            full_weight: 1,
+            requests: vec![
+                WindowRequest {
+                    stream: None,
+                    start: 10,
+                    end: 15,
+                    weight: 1,
+                },
+                WindowRequest {
+                    stream: None,
+                    start: 0,
+                    end: 8,
+                    weight: 2,
+                },
+                WindowRequest {
+                    stream: None,
+                    start: shape.tokens - 32,
+                    end: shape.tokens,
+                    weight: 4,
+                },
+            ],
+        };
+        let grids = profile.grids(&shape, 8).unwrap();
+        assert_eq!(grids.len(), 2);
+        assert_eq!(grids[1].cuts, vec![8, shape.tokens - 32]);
+    }
     #[test]
     fn replay_fails_closed_on_same_length_changes_and_size_mismatch() {
         let dir = std::env::temp_dir().join(format!("qatq-plan-{}", getrandom::u64().unwrap()));
