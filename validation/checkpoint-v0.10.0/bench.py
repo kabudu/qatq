@@ -1,7 +1,8 @@
 """Interleaved warm reads, checks outside each timer. See README for setup."""
 from pathlib import Path
-import tempfile, hashlib, subprocess, json, statistics, random, time
+import sys, tempfile, hashlib, subprocess, json, statistics, random, time
 
+prior = "--prior" in sys.argv
 old = "target/base"
 new = "target/release/qatq"
 rng = random.Random(1010)
@@ -29,13 +30,26 @@ def measure(c,d):
         out=d/name
         pack[name],body=timed(new,"paged","pack",src/"raw",out,src/"geometry",prefix,"1")
         files[name]=(out,json.loads(body)["pin"])
+    variants=["lp","px","plain","px4"]
+    if prior:
+        variants.extend(["prior","prior4"])
+        out=d/"prior"
+        pack["prior"],body=timed("target/prev","paged","pack",src/"raw",out,src/"geometry","8","1")
+        files["prior"]=(out,json.loads(body)["pin"])
+        # Both generations must be able to read each other's files.
+        for exe,fmt in [(new,"prior"),("target/prev","px")]:
+            file,pin=files[fmt]
+            timed(exe,"paged","restore",file,pin,d/"cross","2")
+            assert (d/"cross").read_bytes()==raw
+            (d/"cross").unlink()
     sizes={k:p.stat().st_size for k,(p,_) in files.items()}
     rows=[]
     for i in range(21):
         row={}
-        for name in rng.sample(["lp","px","plain","px4"],4):
-            path,pin=files["px" if name=="px4" else name]
-            lines=timed("target/measure",path,pin,src/"raw",name)[1].splitlines()
+        for name in rng.sample(variants,len(variants)):
+            path,pin=files[name.removesuffix("4")]
+            exe="target/prevmeasure" if name.startswith("prior") else "target/measure"
+            lines=timed(exe,path,pin,src/"raw",name.replace("prior","px"))[1].splitlines()
             assert len(lines)==4
             row[name]=[statistics.median(x) for x in zip(*(map(int,s.split()) for s in lines[1:]))]
         if i:

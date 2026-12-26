@@ -278,6 +278,20 @@ fn edit_trust_and_mismatched_cuts() {
     f.put("bad", &b);
     let bad = repin(&b);
     f.run(&["slice", "bad", &bad, "fail", "0", "512"], false);
+    f.run(
+        &[
+            "patch",
+            "a",
+            p,
+            "fail",
+            "0",
+            "2",
+            "bad",
+            &bad,
+            "--reuse-verified",
+        ],
+        false,
+    );
     let assumed = f.run(
         &["slice", "bad", &bad, "copy", "0", "512", "--reuse-verified"],
         true,
@@ -285,6 +299,27 @@ fn edit_trust_and_mismatched_cuts() {
     assert_eq!(assumed["copied_without_decode"], 2);
     f.run(
         &["verify", "copy", assumed["pin"].as_str().unwrap(), "1"],
+        false,
+    );
+    let mut malformed = b.clone();
+    let payload_end = 144 + u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
+    assert_eq!(b[144], 1);
+    malformed[145] ^= 1;
+    let encoded = hash(b'E', &malformed[144..payload_end]);
+    malformed[8..40].copy_from_slice(&encoded);
+    let table = hash(b'T', &malformed[..144]);
+    malformed[end - 32..end].copy_from_slice(&table);
+    f.put("malformed", &malformed);
+    f.run(
+        &[
+            "slice",
+            "malformed",
+            &repin(&malformed),
+            "fail",
+            "0",
+            "512",
+            "--reuse-verified",
+        ],
         false,
     );
     b[144] ^= 1;
@@ -526,5 +561,79 @@ fn revisiting_evicted_pages_keeps_exact_stream_order() {
             reader.window(stream, 0..1).unwrap(),
             (stream as u16).to_le_bytes()
         );
+    }
+}
+
+#[test]
+fn adaptive_grid_roundtrips_unaligned_windows_and_repack() {
+    use qatq::checkpoint::portable::living::paged::Paged;
+    for (width, tokens, prefix) in [
+        (32, 193, 7),
+        (128, 164, 8),
+        (128, 255, 1),
+        (255, 201, 23),
+        (256, 257, 17),
+        (512, 513, 31),
+    ] {
+        let f = Demo::new();
+        let stride = 2 * width;
+        let mut raw = vec![0u8; 2 * tokens * stride];
+        getrandom::fill(&mut raw).unwrap();
+        // Alternate structured and literal bytes in adjacent tiles.
+        raw[..stride * (tokens / 2)].fill(17);
+        f.put("raw", &raw);
+        f.put("g",json!({"identity":"e".repeat(64),"layers":[2],"heads":[0],"width":width,"dtype":"Bf16"}).to_string());
+        let cut = prefix.to_string();
+        let pin = f.run(&["pack", "raw", "a", "g", &cut, "4"], true);
+        let mut a = Paged::open(&f.0.join("a"), pin["pin"].as_str().unwrap()).unwrap();
+        let plain = a.repack(&f.0.join("plain"), 0).unwrap();
+        let mut b = Paged::open(&f.0.join("plain"), &plain.pin).unwrap();
+        assert_eq!(b.repack(&f.0.join("same"), prefix).unwrap().pin, pin["pin"]);
+        for stream in 0..2 {
+            for start in [0, prefix - 1, prefix + 1, 79, 127, tokens - 16, tokens - 1] {
+                let end = (start + 13).min(tokens);
+                let r = start as u64..end as u64;
+                let want =
+                    &raw[(tokens * stream + start) * stride..(tokens * stream + end) * stride];
+                assert_eq!(a.window(stream, r.clone()).unwrap(), want);
+                assert_eq!(b.window(stream, r).unwrap(), want);
+            }
+        }
+        a.restore(&f.0.join("out"), 8).unwrap();
+        assert_eq!(f.read("out"), raw);
+    }
+}
+
+#[test]
+fn failed_reads_leave_no_stale_success_or_partial_output() {
+    use qatq::checkpoint::portable::living::paged::Paged;
+    let f = Demo::new();
+    let mut raw = vec![0u8; 8192];
+    getrandom::fill(&mut raw).unwrap();
+    f.put("raw", &raw);
+    f.run(&["pack", "raw", "a", "geometry", "0", "1"], true);
+    let mut data = f.read("a");
+    // Make the last decoded commitment false but authenticate the table.
+    data[72 + 40] ^= 1;
+    let end = data.len() - 12;
+    let table = hash(b'T', &data[..144]);
+    data[end - 32..end].copy_from_slice(&table);
+    let pin = repin(&data);
+    f.put("bad", data);
+    let mut reader = Paged::open(&f.0.join("bad"), &pin).unwrap();
+    let output = f.0.join("out");
+    for jobs in [1, 4, 8] {
+        assert_eq!(reader.window(0, 0..512).unwrap(), raw[..4096]);
+        assert!(reader.window(1, 0..512).is_err());
+        assert!(reader.verify(jobs).is_err());
+        assert!(reader.slice(&output, 0..512).is_err());
+        assert!(reader.repack(&output, 3).is_err());
+        assert!(reader.restore(&output, jobs).is_err());
+        assert!(reader.gather(&output, &[(0, 1..12), (1, 8..11)]).is_err());
+        assert!(!output.exists());
+        assert_eq!(reader.window(0, 8..11).unwrap(), raw[64..88]);
+        reader.gather(&output, &[(0, 17..31)]).unwrap();
+        assert_eq!(f.read("out"), raw[136..248]);
+        fs::remove_file(&output).unwrap();
     }
 }

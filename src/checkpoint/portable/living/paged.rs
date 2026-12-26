@@ -2,7 +2,7 @@
 //! Callers must protect the pin independently and use immutable local files.
 use super::{Fallible, Geometry, err, sealed::tile_digest, write_staged};
 use crate::checkpoint::{hex_digest, open_regular};
-use crate::fast_paths::{zstd_compress, zstd_decompress_exact};
+use crate::fast_paths::{zstd_compress, zstd_decompress_into};
 use serde::Serialize;
 use std::{
     fs::File,
@@ -43,14 +43,18 @@ fn u64_at(b: &[u8]) -> u64 {
 }
 fn read(file: &mut File, at: u64, n: usize) -> Fallible<Vec<u8>> {
     let mut b = vec![0; n];
+    read_at(file, at, &mut b)?;
+    Ok(b)
+}
+fn read_at(file: &mut File, at: u64, b: &mut [u8]) -> Fallible<()> {
     #[cfg(unix)]
-    std::os::unix::fs::FileExt::read_exact_at(file, &mut b, at).map_err(err)?;
+    std::os::unix::fs::FileExt::read_exact_at(file, b, at).map_err(err)?;
     #[cfg(not(unix))]
     {
         file.seek(std::io::SeekFrom::Start(at)).map_err(err)?;
-        file.read_exact(&mut b).map_err(err)?;
+        file.read_exact(b).map_err(err)?;
     }
-    Ok(b)
+    Ok(())
 }
 #[derive(Clone)]
 struct Shape {
@@ -61,13 +65,25 @@ struct Shape {
 }
 // Keep narrow streams seekable, while amortizing index and I/O costs on
 // very small rows. Prefix cuts may be larger than the normal target.
-fn tile_rows(stride: usize, tokens: u64) -> usize {
+fn tile_rows(stride: usize, tokens: u64, prefix: usize) -> usize {
     let target = if tokens <= 256 {
         128
     } else {
         (65536 / stride).max(128)
     };
-    target.min(BLOCK / stride)
+    let step = target.min(BLOCK / stride);
+    // When two body tiles are already required, target a final 4 KiB
+    // (whole rows). Keep the first tile within the 64 KiB locality bound.
+    // Avoid creating extra records or straddling a stream boundary.
+    let remaining = tokens.saturating_sub(prefix as u64);
+    let tail = 4096u64.div_ceil(stride as u64);
+    if remaining > step as u64 + tail
+        && remaining <= 2 * step as u64
+        && remaining - tail <= (65536 / stride) as u64
+    {
+        return (remaining - tail) as usize;
+    }
+    step
 }
 impl Shape {
     fn new(g: Geometry, tokens: u64) -> Fallible<Self> {
@@ -124,6 +140,9 @@ pub struct Paged {
     pages: Vec<Page>,
     count: usize,
     cache: [Option<(usize, Vec<Record>)>; 8],
+    input: Vec<u8>,
+    planes: Vec<u8>,
+    decoded: Vec<u8>,
     reuse: bool,
 }
 impl Paged {
@@ -188,6 +207,9 @@ impl Paged {
             pages,
             count,
             cache: std::array::from_fn(|_| None),
+            input: vec![],
+            planes: vec![],
+            decoded: vec![],
             reuse: false,
         })
     }
@@ -264,10 +286,8 @@ impl Paged {
             encoded: r.encoded,
         })
     }
-    fn load(&mut self, r: &Record) -> Fallible<Tile> {
-        let tile = self.fetch(r)?;
-        tile.validate()?;
-        Ok(tile)
+    fn load(&mut self, r: &Record) -> Fallible<CheckedTile> {
+        self.fetch(r)?.validate()
     }
 }
 // Full walks issue one positional payload read per authenticated page.
@@ -289,7 +309,7 @@ struct Tile<B = Vec<u8>> {
     encoded: Hash,
 }
 impl Tile {
-    fn encode(raw: Vec<u8>) -> Fallible<Self> {
+    fn encode(raw: &[u8]) -> Fallible<Self> {
         let len = raw.len();
         let mut planes = vec![0; len];
         let (lo, hi) = planes.split_at_mut(len / 2);
@@ -307,17 +327,18 @@ impl Tile {
             bytes.extend(high);
         } else {
             bytes.push(0);
-            bytes.extend_from_slice(&raw)
+            bytes.extend_from_slice(raw)
         }
         // A 512-byte probe avoids a second full compression pass on
         // incompressible low planes. This only influences encoding choice.
         let sample = &lo[..lo.len().min(512)];
-        if sample.len() < 512
-            || zstd_compress(sample, 1).map_err(err)?.len() < sample.len()
-            || lo == hi
-        {
+        if len <= 65536 || zstd_compress(sample, 1).map_err(err)?.len() < sample.len() || lo == hi {
             let frame = zstd_compress(&planes, 1).map_err(err)?;
-            if frame.len() + 1 < bytes.len().saturating_sub(bytes.len() / 128) {
+            if frame.len() + 1
+                < bytes
+                    .len()
+                    .saturating_sub(if len <= 65536 { 0 } else { bytes.len() / 128 })
+            {
                 bytes.clear();
                 bytes.push(1);
                 bytes.extend(frame);
@@ -327,72 +348,107 @@ impl Tile {
             encoded: commitment(b'E', &bytes),
             bytes,
             len,
-            raw: commitment(b'D', &raw),
+            raw: commitment(b'D', raw),
         })
     }
 }
-impl<B: std::ops::Deref<Target = [u8]>> Tile<B> {
-    fn validate(&self) -> Fallible<()> {
-        if commitment(b'E', &self.bytes) != self.encoded {
-            return Err("encoded digest mismatch".into());
-        }
-        match &self.bytes[..] {
-            [0, ..] if self.len + 1 == self.bytes.len() => Ok(()),
-            [1, frame @ ..] if crate::fast_paths::zstd_frame_matches(frame, self.len) => Ok(()),
-            [2, data @ ..]
-                if data.len() > self.len / 2
-                    && crate::fast_paths::zstd_frame_matches(
-                        &data[self.len / 2..],
-                        self.len / 2,
-                    ) =>
-            {
-                Ok(())
+use checked::CheckedTile;
+mod checked {
+    use super::*;
+    impl<B: std::ops::Deref<Target = [u8]>> Tile<B> {
+        pub(super) fn validate(self) -> Fallible<CheckedTile<B>> {
+            if commitment(b'E', &self.bytes) != self.encoded {
+                return Err("encoded digest mismatch".into());
             }
-            _ => Err("invalid tile codec or frame".into()),
-        }
-    }
-    fn decode(self) -> Fallible<Vec<u8>> {
-        self.validate()?;
-        self.decode_validated()
-    }
-    fn decode_validated(&self) -> Fallible<Vec<u8>> {
-        let raw = if self.bytes[0] == 0 {
-            self.bytes[1..].to_vec()
-        } else {
-            let split;
-            let (lo, hi) = if self.bytes[0] == 2 {
-                let (lo, frame) = self.bytes[1..].split_at(self.len / 2);
-                split = zstd_decompress_exact(frame, self.len / 2).map_err(err)?;
-                (lo, split.as_slice())
-            } else {
-                split = zstd_decompress_exact(&self.bytes[1..], self.len).map_err(err)?;
-                split.split_at(self.len / 2)
+            match &self.bytes[..] {
+                [0, ..] if self.len + 1 == self.bytes.len() => (),
+                [1, frame @ ..] if crate::fast_paths::zstd_frame_matches(frame, self.len) => (),
+                [2, data @ ..]
+                    if data.len() > self.len / 2
+                        && crate::fast_paths::zstd_frame_matches(
+                            &data[self.len / 2..],
+                            self.len / 2,
+                        ) => {}
+                _ => return Err("invalid tile codec or frame".into()),
             };
-            let mut out = vec![0; self.len];
-            crate::fast_paths::untranspose_u16_le_into(hi, lo, false, &mut out);
-            out
-        };
-        if commitment(b'D', &raw) != self.raw {
-            return Err("decoded digest mismatch".into());
+            Ok(CheckedTile(self))
         }
-        Ok(raw)
+        pub(super) fn decode(self, planes: &mut Vec<u8>, mut out: Vec<u8>) -> Fallible<Vec<u8>> {
+            self.validate()?.fill_validated(planes, &mut out)?;
+            Ok(out)
+        }
+    }
+    /// Owns the exact immutable input that passed digest and framing checks.
+    pub(super) struct CheckedTile<B = Vec<u8>>(Tile<B>);
+    impl<B: std::ops::Deref<Target = [u8]>> CheckedTile<B> {
+        pub(super) fn len(&self) -> usize {
+            self.0.len
+        }
+        pub(super) fn into_inner(self) -> Tile<B> {
+            self.0
+        }
+        pub(super) fn fill_validated(
+            &self,
+            planes: &mut Vec<u8>,
+            out: &mut Vec<u8>,
+        ) -> Fallible<()> {
+            if self.0.bytes[0] == 0 {
+                out.clear();
+                out.extend_from_slice(&self.0.bytes[1..]);
+            } else {
+                let prefix = if self.0.bytes[0] == 2 {
+                    self.0.len / 2
+                } else {
+                    0
+                };
+                let (literal, frame) = self.0.bytes[1..].split_at(prefix);
+                let n = self.0.len - prefix;
+                if planes.len() < n {
+                    planes.resize(n, 0);
+                }
+                let split = &mut planes[..n];
+                let written = zstd_decompress_into(frame, split).map_err(|e| {
+                    out.clear();
+                    err(e)
+                })?;
+                if written != n {
+                    out.clear();
+                    return Err("invalid decoded frame length".into());
+                }
+                let (lo, hi) = if prefix == 0 {
+                    split.split_at(n / 2)
+                } else {
+                    (literal, &split[..])
+                };
+                out.resize(self.0.len, 0);
+                crate::fast_paths::untranspose_u16_le_into(hi, lo, false, out);
+            }
+            if commitment(b'D', out) != self.0.raw {
+                out.clear();
+                return Err("decoded digest mismatch".into());
+            }
+            Ok(())
+        }
     }
 }
-
 /// A single producer feeds at most two tiles per worker and drains in order.
 /// Dropping the channels on error unblocks all workers before staging ends.
-fn ordered<A: Send, B: Send>(
+// Scratch belongs to a lane. The emitter returns reusable storage only
+// after consuming verified bytes. At most two output buffers per lane.
+fn ordered<A: Send, B: Send, S: Default, R: Default + Send>(
     jobs: usize,
     mut next: impl FnMut() -> Fallible<Option<A>>,
-    work: fn(A) -> Fallible<B>,
-    mut emit: impl FnMut(B) -> Fallible<()>,
+    work: fn(A, &mut S, R) -> Fallible<B>,
+    mut emit: impl FnMut(B) -> Fallible<R>,
 ) -> Fallible<()> {
     if !(1..=8).contains(&jobs) {
         return Err("workers must be 1..8".into());
     }
     if jobs == 1 {
+        let mut scratch = S::default();
+        let mut spare = R::default();
         while let Some(v) = next()? {
-            emit(work(v)?)?
+            spare = emit(work(v, &mut scratch, spare)?)?;
         }
         return Ok(());
     }
@@ -403,8 +459,9 @@ fn ordered<A: Send, B: Send>(
             let (output, receive) = std::sync::mpsc::sync_channel(2);
             std::thread::Builder::new()
                 .spawn_scoped(scope, move || {
-                    for item in input {
-                        if output.send(work(item)).is_err() {
+                    let mut scratch = S::default();
+                    for (item, spare) in input {
+                        if output.send(work(item, &mut scratch, spare)).is_err() {
                             break;
                         }
                     }
@@ -414,12 +471,13 @@ fn ordered<A: Send, B: Send>(
         }
         let (mut sent, mut done) = (0usize, 0usize);
         let mut finished = false;
+        let mut recycled = R::default();
         loop {
             while !finished && sent - done < jobs * 2 {
                 if let Some(item) = next()? {
                     lanes[sent % jobs]
                         .0
-                        .send(item)
+                        .send((item, std::mem::take(&mut recycled)))
                         .map_err(|_| "worker stopped")?;
                     sent += 1;
                 } else {
@@ -429,7 +487,7 @@ fn ordered<A: Send, B: Send>(
             if sent == done {
                 return Ok(());
             }
-            emit(
+            recycled = emit(
                 lanes[done % jobs]
                     .1
                     .recv()
@@ -457,15 +515,20 @@ struct Writer<'a> {
     count: usize,
     rows: u64,
     copied: usize,
+    planes: Vec<u8>,
+    decoded: Vec<u8>,
     reuse: bool,
 }
 impl Writer<'_> {
+    fn copy(&mut self, t: CheckedTile) -> Fallible<()> {
+        if !self.reuse {
+            t.fill_validated(&mut self.planes, &mut self.decoded)?;
+        }
+        self.push(t.into_inner(), true)
+    }
     fn push(&mut self, t: Tile, copied: bool) -> Fallible<()> {
         if self.count >= MAX_TILES {
             return Err("tile limit exceeded".into());
-        }
-        if copied && !self.reuse {
-            t.decode_validated()?;
         }
         let n = t.len / self.shape.stride;
         self.shape.check_tile(self.rows, n)?;
@@ -543,6 +606,8 @@ fn publish(
             count: 0,
             rows: 0,
             copied: 0,
+            planes: vec![],
+            decoded: vec![],
             reuse: false,
         };
         build(&mut w)?;
@@ -572,7 +637,7 @@ impl Paged {
         }
         let tokens = shape.tokens;
         let rows = shape.rows;
-        let step = tile_rows(stride, tokens);
+        let step = tile_rows(stride, tokens, prefix);
         if prefix > BLOCK / stride || prefix as u64 > tokens {
             return Err("prefix exceeds tile or stream".into());
         }
@@ -599,7 +664,7 @@ impl Paged {
                     row += n as u64;
                     Ok(Some(raw))
                 },
-                Tile::encode,
+                |input, _: &mut (), ()| Tile::encode(&input),
                 |tile| w.push(tile, false),
             )?;
             if file.metadata().map_err(err)?.len() != bytes {
@@ -608,7 +673,7 @@ impl Paged {
             Ok(())
         })
     }
-    fn walk(&mut self, jobs: usize, emit: impl FnMut(Vec<u8>) -> Fallible<()>) -> Fallible<()> {
+    fn walk(&mut self, jobs: usize, mut emit: impl FnMut(&[u8]) -> Fallible<()>) -> Fallible<()> {
         let mut i = 0;
         let mut page = std::sync::Arc::new(Vec::new());
         let mut start = 0;
@@ -622,7 +687,14 @@ impl Paged {
                 if i % PAGE == 0 {
                     start = r.offset;
                     let len = (self.pages[i / PAGE].end - start) as usize;
-                    page = std::sync::Arc::new(read(&mut self.file, start, len)?);
+                    // Single-worker walks and drained pages can recycle the
+                    // allocation. A queued reader keeps its own immutable Arc.
+                    if let Some(buf) = std::sync::Arc::get_mut(&mut page) {
+                        buf.resize(len, 0);
+                        read_at(&mut self.file, start, buf)?;
+                    } else {
+                        page = std::sync::Arc::new(read(&mut self.file, start, len)?);
+                    }
                 }
                 let pos = (r.offset - start) as usize;
                 i += 1;
@@ -637,7 +709,10 @@ impl Paged {
                 }))
             },
             Tile::decode,
-            emit,
+            |v| {
+                emit(&v)?;
+                Ok(v)
+            },
         )
     }
     pub fn verify(&mut self, jobs: usize) -> Fallible<()> {
@@ -646,15 +721,15 @@ impl Paged {
     /// Like LP01 restore_file, publish atomically without a persistence barrier.
     pub fn restore(&mut self, out: &Path, jobs: usize) -> Fallible<()> {
         write_staged(out, false, |f| {
-            let mut buffer = std::io::BufWriter::with_capacity(64 * 1024, f);
-            self.walk(jobs, |v| buffer.write_all(&v).map_err(err))?;
+            let mut buffer = std::io::BufWriter::with_capacity(BLOCK, f);
+            self.walk(jobs, |v| buffer.write_all(v).map_err(err))?;
             buffer.flush().map_err(err)
         })
     }
     fn visit(
         &mut self,
         r: Range<u64>,
-        mut cb: impl FnMut(Tile, Range<usize>) -> Fallible<()>,
+        mut cb: impl FnMut(CheckedTile, Range<usize>) -> Fallible<()>,
     ) -> Fallible<()> {
         let mut pos = r.start;
         while pos < r.end {
@@ -677,7 +752,23 @@ impl Paged {
         while pos < rows.end {
             let tile = self.locate(pos)?;
             if cache.as_ref().map(|x| x.0) != Some(tile.offset) {
-                *cache = Some((tile.offset, self.fetch(&tile)?.decode()?));
+                let spare = cache
+                    .take()
+                    .map(|(_, buf)| buf)
+                    .unwrap_or_else(|| std::mem::take(&mut self.decoded));
+                if self.input.len() < tile.len {
+                    self.input.resize(tile.len, 0);
+                }
+                let bytes = &mut self.input[..tile.len];
+                read_at(&mut self.file, tile.offset, bytes)?;
+                let data = Tile {
+                    bytes: &*bytes,
+                    len: (tile.rows.end - tile.rows.start) as usize * self.shape.stride,
+                    raw: tile.raw,
+                    encoded: tile.encoded,
+                }
+                .decode(&mut self.planes, spare)?;
+                *cache = Some((tile.offset, data));
             }
             let to = tile.rows.end.min(rows.end);
             let offset = |row: u64| (row - tile.rows.start) as usize * self.shape.stride;
@@ -696,7 +787,11 @@ impl Paged {
             return Err("use gather for windows above 16 MiB".into());
         }
         let mut out = Vec::with_capacity(bytes as usize);
-        self.read_rows(r, &mut None, &mut out)?;
+        let mut cache = None;
+        self.read_rows(r, &mut cache, &mut out)?;
+        if let Some((_, buf)) = cache {
+            self.decoded = buf;
+        }
         Ok(out)
     }
     /// Concatenate ranges in caller order and atomically publish one raw file.
@@ -718,9 +813,123 @@ impl Paged {
             for (i, r) in requests {
                 self.read_rows(self.shape.range(*i, r.clone())?, &mut cache, &mut buffer)?;
             }
+            if let Some((_, buf)) = cache {
+                self.decoded = buf;
+            }
             buffer.flush().map_err(err)?;
             buffer.get_ref().sync_all().map_err(err)
         })?;
         Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture(raw: &[u8], codec: u8) -> Tile {
+        let mut bytes = vec![codec];
+        let lo: Vec<_> = raw.iter().step_by(2).copied().collect();
+        let hi: Vec<_> = raw.iter().skip(1).step_by(2).copied().collect();
+        match codec {
+            0 => bytes.extend(raw),
+            1 => bytes.extend(zstd_compress(&[lo, hi].concat(), 1).unwrap()),
+            2 => {
+                bytes.extend(lo);
+                bytes.extend(zstd_compress(&hi, 1).unwrap());
+            }
+            _ => unreachable!(),
+        }
+        Tile {
+            len: raw.len(),
+            raw: commitment(b'D', raw),
+            encoded: commitment(b'E', &bytes),
+            bytes,
+        }
+    }
+    #[test]
+    fn scratch_reuse_handles_growth_shrink_and_codec_switches() {
+        let mut planes = vec![0x99; BLOCK];
+        let mut out = vec![0x77; BLOCK];
+        let allocations = (planes.as_ptr(), out.as_ptr());
+        for (codec, n) in [
+            (1, BLOCK),
+            (0, 2),
+            (2, 4098),
+            (1, 2046),
+            (2, BLOCK),
+            (0, 30),
+        ] {
+            let raw: Vec<_> = (0..n).map(|i| (i % 251) as u8).collect();
+            out = fixture(&raw, codec).decode(&mut planes, out).unwrap();
+            assert_eq!(out, raw);
+            assert_eq!(allocations, (planes.as_ptr(), out.as_ptr()));
+        }
+    }
+
+    #[test]
+    fn recycled_storage_never_substitutes_for_verification() {
+        let bytes = [42; 8192];
+        let mut scratch = vec![42; BLOCK];
+        for codec in [0, 1, 2] {
+            for attack in 0..5 {
+                let mut tile = fixture(&bytes, codec);
+                match attack {
+                    0 => tile.raw[0] ^= 1,
+                    1 => tile.encoded[0] ^= 1,
+                    2 => tile.len += 2,
+                    3 => {
+                        tile.bytes.extend(zstd_compress(&[], 1).unwrap());
+                        tile.encoded = commitment(b'E', &tile.bytes);
+                    }
+                    _ => {
+                        tile.bytes.pop();
+                        tile.encoded = commitment(b'E', &tile.bytes);
+                    }
+                }
+                assert!(tile.decode(&mut scratch, bytes.to_vec()).is_err());
+                assert_eq!(
+                    fixture(&bytes, codec)
+                        .decode(&mut scratch, Vec::new())
+                        .unwrap(),
+                    bytes
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn decoder_error_clears_previous_output() {
+        let mut planes = vec![];
+        let mut output = fixture(&[7; 8192], 1).decode(&mut planes, vec![]).unwrap();
+        // One single-segment frame, eight declared bytes. Its last compressed
+        // block has a one-byte body, too short to encode its sequences.
+        let bytes = vec![1, 0x28, 0xb5, 0x2f, 0xfd, 0x20, 8, 0x0d, 0, 0, 0xff];
+        let invalid = Tile {
+            encoded: commitment(b'E', &bytes),
+            raw: commitment(b'D', &[0; 8]),
+            len: 8,
+            bytes,
+        };
+        let checked = invalid.validate().unwrap();
+        assert!(checked.fill_validated(&mut planes, &mut output).is_err());
+        assert!(output.is_empty());
+        assert_eq!(
+            fixture(&[5; 512], 2).decode(&mut planes, output).unwrap(),
+            [5; 512]
+        );
+    }
+
+    #[test]
+    fn adaptive_cut_respects_stride_tail_and_hard_cap() {
+        assert_eq!(tile_rows(256, 164, 8), 140);
+        assert_eq!(tile_rows(2048, 164, 8), 128);
+        for stride in [2, 256, 512, 1024, 2048, 4096, BLOCK] {
+            for tokens in [127, 128, 129, 160, 256, 257, 4096] {
+                for prefix in [0, 1, 8, 32, 127] {
+                    let step = tile_rows(stride, tokens, prefix);
+                    assert!(step > 0 && step * stride <= BLOCK);
+                }
+            }
+        }
     }
 }

@@ -1,0 +1,8 @@
+pack default 3.87 real         5.42 user         1.28 sys 32374784  maximum resident set size 1538201686 0
+restore default 3.31 real         2.84 user         1.13 sys 62341120  maximum resident set size None None
+pack default 0.14 real         0.05 user         0.01 sys 16039936  maximum resident set size 14795034 0
+verify default 0.03 real         0.02 user         0.00 sys 6963200  maximum resident set size None None
+splice default 8.89 real         2.51 user         0.88 sys 19464192  maximum resident set size 1538210598 0
+restore default 3.72 real         2.77 user         1.01 sys 64765952  maximum resident set size None None
+splice --reuse-verified-donor 2.37 real         0.65 user         0.67 sys 20037632  maximum resident set size 1538210598 8448
+restore default 4.80 real         2.80 user         1.08 sys 69812224  maximum resident set size None None
