@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from itertools import permutations
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -23,28 +24,40 @@ def measure(ref, d):
     plan = cli("target/release/qatq", "paged", "plan", src/"raw", d/"px", src/"geometry",
                profile, "8", "1", str(ref["budget"]))
     assert plan == ref["plan"] and (d/"px").stat().st_size == ref["sizes"][2]
+    pack = cli("target/release/qatq", "paged", "pack", src/"raw", d/"pack",
+               src/"geometry", "8", "1")
+    assert pack["pin"] == ref["pins"][1]
+    shutil.copyfile(d/"px", d/"reference")
     trials = []
     with ExitStack() as stack:
         procs = []
-        for name in ["092", "prev", "candidate"]:
-            path, pin = (d/"lp", lp["pin"]) if name == "092" else (d/"px", plan["pin"])
+        for name, path, pin in [("092", "lp", lp["pin"]), ("prev", "reference", plan["pin"]),
+                                ("candidate", "px", plan["pin"]), ("candidate", "pack", pack["pin"])]:
             procs.append(stack.enter_context(subprocess.Popen(
-                ["target/serial-"+name, src/"raw", path, pin],
+                ["target/serial-"+name, src/"raw", d/path, pin],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)))
-        for order in [(0, 1, 2)] + list(permutations(range(3))) * 6:
-            row = [None] * 3
+
+        def run(i, op):
+            p = procs[i]
+            p.stdin.write(op+"\n")
+            p.stdin.flush()
+            ns = int(p.stdout.readline())
+            assert ns > 0
+            return ns
+
+        for order in [(0, 1, 2, 3)] + list(permutations(range(4))) * 2:
+            row = [[None, 0] for _ in range(4)]
             for i in order:
-                p = procs[i]
-                p.stdin.write("\n")
-                p.stdin.flush()
-                row[i] = json.loads(p.stdout.readline())
-                assert row[i][0] > 0 and (i == 0 or row[i][1] > 0)
+                row[i][0] = run(i, "restore")
             trials.append(row)
+        for t, row in enumerate(trials):
+            for i in ((1, 2) if t % 2 else (2, 1)):
+                row[i][1] = run(i, "verify")
         for p in procs:
             p.stdin.close()
             assert p.wait() == 0
     print(json.dumps(dict(name=src.name, lp=lp["pin"], layout=lp["selected_layout"],
-                          px=plan["pin"], trials=trials[1:])), flush=True)
+                          px=plan["pin"], pack=pack["pin"], trials=trials[1:])), flush=True)
 
 
 refs = list(map(json.loads, Path(__file__).with_name("planner.jsonl").read_text().splitlines()))

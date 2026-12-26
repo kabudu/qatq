@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(dir="target") as tmp:
         return json.loads(r.stdout)
     p=call("pack",d/"zeros",d/"out",d/"g","8","4")
     assert p["raw_bytes"]==size
-    n=call("verify",d/"out",p["pin"],"4")["tokens"]
+    n=call("verify",d/"out",p["pin"],sys.argv[2] if len(sys.argv)>2 else "4")["tokens"]
     assert n*64*2048==size
     call("gather",d/"out",p["pin"],d/"tail",f"63:{n-8}:{n}")
     assert (d/"tail").read_bytes()==bytes(8*2048)

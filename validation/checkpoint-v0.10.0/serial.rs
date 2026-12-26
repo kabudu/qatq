@@ -13,7 +13,15 @@ fn main() {
     let pin = &a[3];
     let out = path.with_file_name("staged-output");
     for line in std::io::stdin().lock().lines() {
-        line.unwrap();
+        let op = line.unwrap();
+        #[cfg(not(release_lp))]
+        if op == "verify" {
+            let start = Instant::now();
+            Paged::open(path, pin).unwrap().verify(1).unwrap();
+            println!("{}", start.elapsed().as_nanos());
+            continue;
+        }
+        assert_eq!(op, "restore");
         let start = Instant::now();
         #[cfg(release_lp)]
         Sealed::open(path, pin).unwrap().restore_file(&out).unwrap();
@@ -22,14 +30,6 @@ fn main() {
         let restore = start.elapsed().as_nanos();
         assert!(std::fs::read(&out).unwrap() == raw);
         std::fs::remove_file(&out).unwrap();
-        #[cfg(not(release_lp))]
-        let verify = {
-            let start = Instant::now();
-            Paged::open(path, pin).unwrap().verify(1).unwrap();
-            start.elapsed().as_nanos()
-        };
-        #[cfg(release_lp)]
-        let verify = 0;
-        println!("[{restore},{verify}]");
+        println!("{restore}");
     }
 }
