@@ -37,7 +37,7 @@ def compare(src, d):
                  "8","1",str(lp["budget_bytes"]))
     plan_ns = time.perf_counter_ns()-start
     start=time.perf_counter_ns()
-    strict = run(new,"paged","plan",src/"raw",d/"strict",src/"geometry",profile,"8","4")
+    strict = run(new,"paged","plan",src/"raw",d/"strict",src/"geometry",profile,"8","1")
     strict_ns=time.perf_counter_ns()-start
     pins = [lp["pin"],previous["pin"],result["pin"],strict["pin"]]
     sizes = [(d/name).stat().st_size for name in ("lp","prior","current","strict")]

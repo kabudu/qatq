@@ -12,13 +12,13 @@ def summary(pairs):
 rows = list(map(json.loads,Path(sys.argv[1]).read_text().splitlines()))
 assert len(rows)==len({r["name"] for r in rows})==8
 print("Median paired time saved [Q1,Q3]. Positive means faster.")
-print("Mix | full 1 | prefix | shifted | tail 32 | unseen 17:24 | unseen 53:72 | full 4 | tail 4/8/16 | crossing 5:12 / 45:55")
+print("Mix | full 1 | prefix | shifted | tail 32 | unseen 17:24 | unseen 53:72 | full 4 (vs 1 worker LP01 or 4 prior) | tail 4/8/16 | crossing 5:12 / 45:55")
 for r in rows:
     trials=r["trials"]
     assert len(trials)==16 and all([len(v) for v in t]==[11,12,12,12] for t in trials)
     assert r["sizes"][2]<=r["budget"] and r["sizes"][3]<=r["sizes"][1]
     print(r["name"],r["layout"],"raw",r["raw"],"budget",r["budget"],"LP01/prior/matched/strict",r["sizes"])
-    print("One-time LP save+plan / prior pack / matched plan / strict plan ms",[round(n/1e6,1) for n in r["pack_ns"]])
+    print("One-time LP save+plan / prior pack 1w / matched plan 1w / strict plan 1w ms",[round(n/1e6,1) for n in r["pack_ns"]])
     for name,c,b in [("matched vs LP01",2,0),("strict vs prior",3,1),("strict vs LP01",3,0)]:
         def mix(t):
             return t[0]+4*t[1]+2*t[2]+3*t[6]

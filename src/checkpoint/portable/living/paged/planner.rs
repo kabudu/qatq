@@ -86,15 +86,16 @@ impl Workload {
         {
             return Err("invalid workload or prefix (maximum 32 positive-weight windows)".into());
         }
+        let step = tile_rows(s.stride, s.tokens, prefix);
         let mut grids = vec![Grid {
-            cuts: if prefix > 0 {
+            cuts: if prefix > 0 && (prefix as u64 != s.tokens || prefix > step) {
                 vec![prefix as u64]
             } else {
                 vec![]
             },
-            step: tile_rows(s.stride, s.tokens, prefix),
+            step,
             baseline: true,
-            reference_grid: true,
+            reference_grid: prefix > step,
         }];
         if grids[0].count(s) > MAX_TILES as u64 {
             return Err("baseline exceeds tile limit".into());
@@ -136,12 +137,17 @@ impl Workload {
         });
         let all: Vec<_> = req.iter().flat_map(|r| [r.start, r.end]).collect();
         let mut envelope = vec![];
-        if let Some(end) = req.iter().filter(|r| r.start == 0).map(|r| r.end).max() {
+        if let Some(end) = req
+            .iter()
+            .filter(|r| r.start == 0 && r.end < s.tokens)
+            .map(|r| r.end)
+            .max()
+        {
             envelope.push(end);
         }
         if let Some(start) = req
             .iter()
-            .filter(|r| r.end == s.tokens)
+            .filter(|r| r.end == s.tokens && r.start > 0)
             .map(|r| r.start)
             .min()
         {
@@ -350,7 +356,11 @@ impl Paged {
             candidates: grids.len(),
             baseline_selected: grid.baseline,
             cuts: grid.cuts.clone(),
-            max_rows: grid.step,
+            max_rows: if grid.reference_grid {
+                prefix
+            } else {
+                grid.step
+            },
             baseline_cost,
             selected_cost: expected.cost.to_string(),
         })
@@ -405,6 +415,12 @@ mod tests {
             requests: vec![
                 WindowRequest {
                     stream: None,
+                    start: 0,
+                    end: shape.tokens,
+                    weight: 1,
+                },
+                WindowRequest {
+                    stream: None,
                     start: 10,
                     end: 15,
                     weight: 1,
@@ -426,6 +442,32 @@ mod tests {
         let grids = profile.grids(&shape, 8).unwrap();
         assert_eq!(grids.len(), 2);
         assert_eq!(grids[1].cuts, vec![8, shape.tokens - 32]);
+    }
+    #[test]
+    fn fast_reference_grid_is_not_measured_twice() {
+        let shape = Shape::new(
+            serde_json::from_str(&format!(
+                r#"{{"identity":"{}","layers":[0],"heads":[0],"width":1024,"dtype":"F16"}}"#,
+                "0".repeat(64)
+            ))
+            .unwrap(),
+            163,
+        )
+        .unwrap();
+        let profile = Workload {
+            full_weight: 1,
+            requests: vec![],
+        };
+        let grids = profile.grids(&shape, 8).unwrap();
+        assert_eq!(
+            grids
+                .iter()
+                .filter(|g| !g.baseline && g.cuts == [8])
+                .count(),
+            1
+        );
+        assert_eq!(grids[0].count(&shape), 6);
+        assert_eq!(grids[1].count(&shape), 6);
     }
     #[test]
     fn replay_fails_closed_on_same_length_changes_and_size_mismatch() {
