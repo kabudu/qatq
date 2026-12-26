@@ -21,6 +21,7 @@ pub use planner::{PlanReceipt, WindowRequest, Workload};
 const MAGIC: &[u8; 8] = b"QATQPX01";
 const BLOCK: usize = 256 * 1024;
 const PAGE: usize = 32;
+const CACHED_TABLES: usize = 16;
 const ENTRY: usize = 72;
 const DESC: usize = 48;
 const MAX_TILES: usize = 1 << 22;
@@ -135,13 +136,13 @@ struct Page {
     rows: u64,
     hash: Hash,
 }
-/// A pinned root and up to eight cached page tables. Open checks the index root only.
+/// A pinned root and up to sixteen cached page tables. Open checks the index root only.
 pub struct Paged {
     file: File,
     shape: Shape,
     pages: Vec<Page>,
     count: usize,
-    cache: [Option<(usize, Vec<Record>)>; 8],
+    cache: [Option<(usize, Vec<Record>)>; CACHED_TABLES],
     input: Vec<u8>,
     planes: Vec<u8>,
     decoded: Vec<u8>,
@@ -270,15 +271,15 @@ impl Paged {
         Ok(())
     }
     fn table(&mut self, i: usize) -> Fallible<&[Record]> {
-        if self.cache[i % 8].as_ref().map(|c| c.0) != Some(i) {
+        if self.cache[i % CACHED_TABLES].as_ref().map(|c| c.0) != Some(i) {
             let pos = if i == 0 { 0 } else { self.pages[i - 1].end };
             let size = (self.count - i * PAGE).min(PAGE) * ENTRY;
             let b = read(&mut self.file, pos, size)?;
             let mut records = Vec::with_capacity(PAGE);
             self.parse_table(i, &b, &mut records)?;
-            self.cache[i % 8] = Some((i, records));
+            self.cache[i % CACHED_TABLES] = Some((i, records));
         }
-        Ok(&self.cache[i % 8].as_ref().unwrap().1)
+        Ok(&self.cache[i % CACHED_TABLES].as_ref().unwrap().1)
     }
     fn locate(&mut self, row: u64) -> Fallible<Record> {
         let i = self.pages.partition_point(|p| p.rows <= row);
@@ -725,16 +726,26 @@ impl Paged {
         let mut batch = vec![0; self.raw_bytes().min(BATCH as u64) as usize];
         let mut used = 0;
         let mut planes = Vec::new();
-        let mut input = Vec::new();
+        // The root already bounded every span. Allocate once, even when
+        // successive pages grow by just a few bytes.
+        let mut previous = 0;
+        let largest = self
+            .pages
+            .iter()
+            .map(|p| {
+                let size = p.end - previous;
+                previous = p.end;
+                size as usize
+            })
+            .max()
+            .unwrap_or_default();
+        let mut input = vec![0; largest];
         let mut records = Vec::with_capacity(PAGE);
         let mut start = 0;
         for page in 0..self.pages.len() {
             // open() bounds the complete page before any allocation or slicing.
             let table_len = (self.count - page * PAGE).min(PAGE) * ENTRY;
             let size = (self.pages[page].end - start) as usize;
-            if input.len() < size {
-                input.resize(size, 0);
-            }
             read_at(&mut self.file, start, &mut input[..size])?;
             let stride = self.shape.stride;
             self.parse_table(page, &input[..table_len], &mut records)?;
@@ -835,32 +846,39 @@ impl Paged {
         }
         Ok(())
     }
+    fn decode_record(&mut self, tile: &Record, spare: Vec<u8>) -> Fallible<Vec<u8>> {
+        if self.input.len() < tile.len {
+            self.input.resize(tile.len, 0);
+        }
+        let bytes = &mut self.input[..tile.len];
+        read_at(&mut self.file, tile.offset, bytes)?;
+        Tile {
+            bytes: &*bytes,
+            len: (tile.rows.end - tile.rows.start) as usize * self.shape.stride,
+            raw: tile.raw,
+            encoded: tile.encoded,
+        }
+        .decode(&mut self.planes, spare)
+    }
     fn read_rows(
         &mut self,
         rows: Range<u64>,
+        mut first: Option<Record>,
         cache: &mut Option<(u64, Vec<u8>)>,
         out: &mut impl Write,
     ) -> Fallible<()> {
         let mut pos = rows.start;
         while pos < rows.end {
-            let tile = self.locate(pos)?;
+            let tile = match first.take() {
+                Some(record) => record,
+                None => self.locate(pos)?,
+            };
             if cache.as_ref().map(|x| x.0) != Some(tile.offset) {
                 let spare = cache
                     .take()
                     .map(|(_, buf)| buf)
                     .unwrap_or_else(|| std::mem::take(&mut self.decoded));
-                if self.input.len() < tile.len {
-                    self.input.resize(tile.len, 0);
-                }
-                let bytes = &mut self.input[..tile.len];
-                read_at(&mut self.file, tile.offset, bytes)?;
-                let data = Tile {
-                    bytes: &*bytes,
-                    len: (tile.rows.end - tile.rows.start) as usize * self.shape.stride,
-                    raw: tile.raw,
-                    encoded: tile.encoded,
-                }
-                .decode(&mut self.planes, spare)?;
+                let data = self.decode_record(&tile, spare)?;
                 *cache = Some((tile.offset, data));
             }
             let to = tile.rows.end.min(rows.end);
@@ -879,9 +897,14 @@ impl Paged {
         if bytes > 16 << 20 {
             return Err("use gather for windows above 16 MiB".into());
         }
+        let first = self.locate(r.start)?;
+        if first.rows == r {
+            // The caller can own the verified tile directly. No scratch copy.
+            return self.decode_record(&first, Vec::new());
+        }
         let mut out = Vec::with_capacity(bytes as usize);
         let mut cache = None;
-        self.read_rows(r, &mut cache, &mut out)?;
+        self.read_rows(r, Some(first), &mut cache, &mut out)?;
         if let Some((_, buf)) = cache {
             self.decoded = buf;
         }
@@ -904,7 +927,12 @@ impl Paged {
             let mut cache = None;
             let mut buffer = std::io::BufWriter::with_capacity(64 * 1024, f);
             for (i, r) in requests {
-                self.read_rows(self.shape.range(*i, r.clone())?, &mut cache, &mut buffer)?;
+                self.read_rows(
+                    self.shape.range(*i, r.clone())?,
+                    None,
+                    &mut cache,
+                    &mut buffer,
+                )?;
             }
             if let Some((_, buf)) = cache {
                 self.decoded = buf;

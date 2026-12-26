@@ -131,6 +131,7 @@ impl Paged {
                     patch.clear();
                     donor.read_rows(
                         donor.shape.range((r.rows.start / tokens) as usize, a..b)?,
+                        None,
                         &mut cache,
                         &mut patch,
                     )?;
@@ -171,7 +172,7 @@ impl Paged {
                         w.copy(self.load(&record)?)?
                     } else {
                         let mut raw = Vec::with_capacity((end - start) as usize * stride);
-                        self.read_rows(global, &mut cache, &mut raw)?;
+                        self.read_rows(global, None, &mut cache, &mut raw)?;
                         w.push(Tile::encode(&raw)?, false)?
                     }
                     start = end;

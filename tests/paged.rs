@@ -313,6 +313,15 @@ fn edit_trust_and_mismatched_cuts() {
     let table = hash(b'T', &malformed[..144]);
     malformed[end - 32..end].copy_from_slice(&table);
     f.put("malformed", &malformed);
+    // Exact windows use a private result buffer. A rejected tile must not
+    // poison the next read, even after a successful partial read.
+    for (name, pin) in [("bad", &bad), ("malformed", &repin(&malformed))] {
+        let mut reader = Paged::open(&f.0.join(name), pin).unwrap();
+        assert_eq!(reader.window(1, 1..3).unwrap(), [0; 16]);
+        assert!(reader.window(0, 0..512).is_err());
+        assert_eq!(reader.window(1, 0..512).unwrap(), vec![0; 4096]);
+        assert!(reader.window(0, 0..512).is_err());
+    }
     f.run(
         &[
             "slice",
@@ -542,24 +551,24 @@ fn private_modes_and_symlink_isolation() {
 fn revisiting_evicted_pages_keeps_exact_stream_order() {
     use qatq::checkpoint::portable::living::paged::Paged;
     let f = Demo::new();
-    let layers: Vec<_> = (0..160).collect();
+    let layers: Vec<_> = (0..320).collect();
     f.put(
         "g",
         json!({"identity":"a".repeat(64),"layers":layers,"heads":[0],"width":1,"dtype":"F16"})
             .to_string(),
     );
-    let raw: Vec<u8> = (0u16..320).flat_map(u16::to_le_bytes).collect();
+    let raw: Vec<u8> = (0u16..640).flat_map(u16::to_le_bytes).collect();
     f.put("raw", &raw);
     let r = f.run(&["pack", "raw", "a", "g", "0", "4"], true);
     let mut reader = Paged::open(&f.0.join("a"), r["pin"].as_str().unwrap()).unwrap();
-    let requests: Vec<_> = (0..256).map(|i| ((i % 10) * 32 + i % 32, 0..1)).collect();
+    let requests: Vec<_> = (0..256).map(|i| ((i % 20) * 32 + i % 32, 0..1)).collect();
     reader.gather(&f.0.join("out"), &requests).unwrap();
     let expected: Vec<u8> = requests
         .iter()
         .flat_map(|(i, _)| (*i as u16).to_le_bytes())
         .collect();
     assert_eq!(f.read("out"), expected);
-    for stream in [0, 256, 1, 257, 0, 319] {
+    for stream in [0, 512, 1, 513, 0, 639] {
         assert_eq!(
             reader.window(stream, 0..1).unwrap(),
             (stream as u16).to_le_bytes()
