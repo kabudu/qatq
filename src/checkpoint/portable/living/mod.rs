@@ -418,6 +418,7 @@ pub(crate) mod cli;
 pub(super) fn run(args: &[&str]) -> Fallible<()> {
     cli::run(args)
 }
+pub mod paged;
 mod sealed;
 pub use sealed::{Sealed, planner};
 mod adaptive;

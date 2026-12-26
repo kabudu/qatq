@@ -18,7 +18,7 @@ const ENTRY: usize = 72;
 const MAX_GEOMETRY: usize = 16384;
 // Only the one-shot tile verifier dispatches to CommonCrypto. Writers still
 // commit the portable SHA-256 digest, so both implementations must agree.
-fn tile_digest(data: &[u8]) -> [u8; 32] {
+pub(super) fn tile_digest(data: &[u8]) -> [u8; 32] {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     if let Ok(len) = u32::try_from(data.len())
         && len >= 1024

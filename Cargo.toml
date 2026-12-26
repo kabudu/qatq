@@ -43,6 +43,7 @@ include = [
     "docs/CHECKPOINT_V0_8.md",
     "docs/CHECKPOINT_V0_9.md",
     "docs/WORKLOAD_PLANNING.md",
+    "docs/PAGED.md",
     "docs/oracle/**",
     "docs/CREDITS.md",
     "docs/FIXTURES.md",

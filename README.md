@@ -35,6 +35,8 @@ or translate observed KV distortion into mathematical separation automatically.
 
 ## Start here
 
+**v0.10.0 development** · [Work with checkpoints larger than RAM](docs/PAGED.md). Try the opt-in paged format, read token windows or patch selected rows. The published v0.9.2 binary does not include these commands.
+
 QATQ v0.9.1 adds opt-in [restore-aware LP01 optimisation and exact content comparison](docs/CHECKPOINT_V0_9.md#restore-aware-planning-v091).
 
 QATQ v0.9.2 adds [offline workload planning, verified windows, incremental repacking and receipts](docs/WORKLOAD_PLANNING.md).

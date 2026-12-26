@@ -2,6 +2,10 @@
 
 All notable changes to QATQ are recorded here.
 
+## Unreleased
+
+- Add opt-in [paged KV files](docs/PAGED.md) with bounded parallel pack and restore, authenticated windows, ordered gather, slice, splice, patch, repack and index comparison.
+
 ## 0.9.2 - 2026-12-21
 
 ### Added

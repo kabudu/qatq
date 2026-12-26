@@ -64,6 +64,8 @@ cmp kv.raw old.raw
 
 ## How-to guides
 
+Building from source? The [paged checkpoint cookbook](PAGED.md) covers large files, selective reads and editing. PX01 is opt-in and requires the v0.10.0 development build.
+
 | I want to | Start here |
 |---|---|
 | Reduce checkpoint storage | Use the size profile below or [reuse a shared base](CHECKPOINT_V0_8.md#1a-select-an-encoding-from-a-shared-v1-base) |
