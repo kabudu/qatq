@@ -60,7 +60,7 @@ Expect 80 raw bytes and a checkpoint with eight tokens per stream. An unrelated 
 
 ### Correct a range and check what changed
 
-Use a compatible donor to replace the first row in both streams. Here the donor changes one byte of K only. Patch keeps the destination cuts. Splice also supports changing the length. The example inserts the eight rows from the slice at position eight. This demonstrates byte operations only. Reusing token positions or changing context can invalidate a live model's attention state.
+Use a compatible donor to replace the first row in both streams. Here the donor changes one byte of K only. Patch keeps the destination cuts. Splice also supports changing the length. It requires a nonempty donor range, so pure deletion is unsupported. The example inserts the eight rows from the slice at position eight. This demonstrates byte operations only. Reusing token positions or changing context can invalidate a live model's attention state.
 
 ```sh
 python3 -c 'from pathlib import Path; x=bytearray(Path("kv.raw").read_bytes()); x[0]^=1; Path("correction.raw").write_bytes(x)'

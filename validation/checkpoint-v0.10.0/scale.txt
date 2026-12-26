@@ -1,5 +1,5 @@
 pack {"copied_tiles":0,"copied_without_decode":0,"file_bytes":41171041,"pin":"4070b2f2c37b1379fe210b6bfa7b8814af79d123760d0b340d2aaa8734b19d66","raw_bytes":107374182400,"tiles":409664}
- ['       81.13 real        68.12 user        30.68 sys', '            39665664  maximum resident set size']
-verify {"geometry":{"dtype":"Bf16","heads":[0,1,2,3,4,5,6,7],"identity":"0000000000000000000000000000000000000000000000000000000000000000","layers":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,2 ['       42.94 real        60.41 user         5.23 sys', '             9994240  maximum resident set size']
+ ['       92.57 real        67.25 user        30.63 sys', '            40271872  maximum resident set size']
+verify {"geometry":{"dtype":"Bf16","heads":[0,1,2,3,4,5,6,7],"identity":"0000000000000000000000000000000000000000000000000000000000000000","layers":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,2 ['       38.57 real        58.88 user         3.90 sys', '            10125312  maximum resident set size']
 gather {"bytes":16384}
- ['        0.72 real         0.00 user         0.00 sys', '             4456448  maximum resident set size']
+ ['        0.01 real         0.00 user         0.00 sys', '             4521984  maximum resident set size']
