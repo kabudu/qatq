@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::json;
 pub const HELP: &str = "qatq paged pack RAW OUT GEOMETRY PREFIX WORKERS
+qatq paged plan RAW OUT GEOMETRY PROFILE PREFIX WORKERS [MAX_BYTES]
 qatq paged restore FILE PIN OUT WORKERS
 qatq paged verify FILE PIN WORKERS
 qatq paged gather FILE PIN OUT STREAM:START:END [...]
@@ -53,6 +54,15 @@ pub fn run(args: &[String]) -> Fallible<()> {
         }
         ["diff", f, p, d, q] => json!(open(f, p)?.diff(&mut open(d, q)?)?),
         ["repack", f, p, o, n] => json!(open(f, p)?.repack(Path::new(o), num(n)?)?),
+        ["plan", raw, out, g, profile, p, j, extra @ ..] if extra.len() <= 1 => json!(Paged::plan(
+            Path::new(raw),
+            Path::new(out),
+            crate::checkpoint::read_json(Path::new(g), 16384)?,
+            &crate::checkpoint::read_json(Path::new(profile), 65536)?,
+            num(p)?,
+            num(j)?,
+            extra.first().map(|n| num(n)).transpose()?
+        )?),
         ["pack", raw, out, g, p, j] => json!(Paged::pack(
             Path::new(raw),
             Path::new(out),

@@ -13,8 +13,10 @@ use std::{
 
 mod cli;
 mod edit;
+mod planner;
 pub use cli::{HELP, run};
 pub use edit::Difference;
+pub use planner::{PlanReceipt, WindowRequest, Workload};
 
 const MAGIC: &[u8; 8] = b"QATQPX01";
 const BLOCK: usize = 256 * 1024;
@@ -310,6 +312,12 @@ struct Tile<B = Vec<u8>> {
 }
 impl Tile {
     fn encode(raw: &[u8]) -> Fallible<Self> {
+        Self::encode_with(raw, None)
+    }
+    fn encode_with(
+        raw: &[u8],
+        alternative: Option<&mut zstd::bulk::Compressor<'static>>,
+    ) -> Fallible<Self> {
         let len = raw.len();
         let mut planes = vec![0; len];
         let (lo, hi) = planes.split_at_mut(len / 2);
@@ -319,7 +327,13 @@ impl Tile {
         }
         // A separate frame for the high plane avoids routing the low
         // bytes through the decoder. Try a joint frame for structured data.
-        let high = zstd_compress(hi, 1).map_err(err)?;
+        let mut high = zstd_compress(hi, 1).map_err(err)?;
+        if let Some(ctx) = alternative {
+            let other = ctx.compress(hi).map_err(err)?;
+            if other.len() < high.len() {
+                high = other;
+            }
+        }
         let mut bytes = Vec::with_capacity(len + 1);
         if high.len() < hi.len() {
             bytes.push(2);
@@ -596,6 +610,14 @@ fn publish(
     shape: Shape,
     build: impl FnOnce(&mut Writer<'_>) -> Fallible<()>,
 ) -> Fallible<Receipt> {
+    publish_checked(path, shape, build, |_| Ok(()))
+}
+fn publish_checked(
+    path: &Path,
+    shape: Shape,
+    build: impl FnOnce(&mut Writer<'_>) -> Fallible<()>,
+    check: impl FnOnce(&Receipt) -> Fallible<()>,
+) -> Fallible<Receipt> {
     let mut receipt = None;
     write_staged(path, false, |out| {
         let mut w = Writer {
@@ -611,7 +633,9 @@ fn publish(
             reuse: false,
         };
         build(&mut w)?;
-        receipt = Some(w.finish()?);
+        let result = w.finish()?;
+        check(&result)?;
+        receipt = Some(result);
         Ok(())
     })?;
     receipt.ok_or("missing receipt".into())

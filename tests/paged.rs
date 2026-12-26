@@ -637,3 +637,73 @@ fn failed_reads_leave_no_stale_success_or_partial_output() {
         fs::remove_file(&output).unwrap();
     }
 }
+
+#[test]
+fn offline_plan_is_bounded_reproducible_and_atomic() {
+    let f = Demo::new();
+    let raw: Vec<_> = (0..16 * 4096).map(|i| (i % 251) as u8).collect();
+    f.put("raw", &raw);
+    f.put("profile",json!({"full_weight":1,"requests":[{"start":10,"end":110,"weight":9},{"stream":1,"start":4000,"end":4096,"weight":4}]}).to_string());
+    let base = f.run(&["pack", "raw", "base", "geometry", "8", "1"], true);
+    let r = f.run(
+        &["plan", "raw", "one", "geometry", "profile", "8", "1"],
+        true,
+    );
+    assert_eq!(r["baseline_bytes"], base["file_bytes"]);
+    assert!(r["file_bytes"].as_u64().unwrap() <= r["budget_bytes"].as_u64().unwrap());
+    assert_eq!(r["file_bytes"], f.read("one").len());
+    assert!(r["candidates"].as_u64().unwrap() <= 12);
+    let limit = r["file_bytes"].to_string();
+    let multi = f.run(
+        &[
+            "plan", "raw", "multi", "geometry", "profile", "8", "8", &limit,
+        ],
+        true,
+    );
+    assert_eq!(r["pin"], multi["pin"]);
+    assert_eq!(f.read("one"), f.read("multi"));
+    let pin = r["pin"].as_str().unwrap();
+    f.run(&["restore", "one", pin, "copy", "4"], true);
+    assert_eq!(f.read("copy"), raw);
+    f.run(
+        &["plan", "raw", "one", "geometry", "profile", "8", "2"],
+        false,
+    );
+    assert_eq!(f.read("one"), f.read("multi"));
+    for limit in ["0", "1", "-1", "18446744073709551616"] {
+        f.run(
+            &[
+                "plan", "raw", "fail", "geometry", "profile", "8", "4", limit,
+            ],
+            false,
+        );
+    }
+    for (prefix, workers) in [("4097", "1"), ("8", "9"), ("8", "0")] {
+        f.run(
+            &[
+                "plan", "raw", "fail", "geometry", "profile", prefix, workers,
+            ],
+            false,
+        );
+    }
+    for profile in [
+        json!({"full_weight":0,"requests":[]}),
+        json!({"full_weight":1,"unknown":true,"requests":[]}),
+        json!({"full_weight":1,"requests":[{"start":2,"end":2,"weight":1}]}),
+        json!({"full_weight":1,"requests":[{"start":2,"end":4097,"weight":1}]}),
+        json!({"full_weight":1,"requests":[{"stream":2,"start":0,"end":1,"weight":1}]}),
+        json!({"full_weight":1,"requests":[{"start":0,"end":1,"weight":0}]}),
+        json!({"full_weight":1,"requests":vec![json!({"start":0,"end":1,"weight":1});33]}),
+    ] {
+        f.put("invalid", profile.to_string());
+        f.run(
+            &["plan", "raw", "fail", "geometry", "invalid", "0", "1"],
+            false,
+        );
+    }
+    f.put("huge", vec![b' '; 65537]);
+    f.run(
+        &["plan", "raw", "fail", "geometry", "huge", "0", "1"],
+        false,
+    );
+}
