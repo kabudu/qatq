@@ -5,7 +5,7 @@
 - [x] Implement bounded serial batches, combined page reads and in-place high-plane decoding.
 - [x] Exercise all three codecs across multiple dirty batches, page changes and a late authenticated wrong decoded digest.
 - [x] Compare the three release builds in separate processes and rerun the mixed and selective workload matrix.
-- [ ] Run the broader checks, record limitations, get the results challenged and push the evidence.
+- [x] Run the broader checks, record limitations, get the results challenged and push the evidence.
 
 The serial walk reads the complete bounded page, authenticates the table and validates every record before using any payload offset. It borrows payloads from the same immutable read. Each tile decodes directly into a private slice. The filled length advances only after the decoded digest matches. Restore writes up to 1 MiB at a time to the private staging file. Verification alone uses 256 KiB. As before, restore publishes only on complete success and does not guarantee power-loss durability. The split-plane codec decompresses the high bytes into the destination tail and uses the existing overlap-safe interleaver. Other worker counts retain the ordered scheduler. No new wire format, encoder changes, trust options or CLI flags.
 
@@ -77,3 +77,7 @@ Neon challenged the initial cache asymmetry, late failure coverage, odd lengths 
 The no-growth planner has a different limit from the matched planner. It stayed within ordinary pack size but exceeded the LP01 budget by 5,054 bytes on Qwen BF16 CHANGELOG. Its mixed time on Phi F16 README was 170.6% worse than adaptive LP01. Verification alone also varied, with 6.0% and 6.4% regressions versus the prior decoder on Phi BF16 CHANGELOG and Phi F16 README respectively.
 
 The [matched RSS check](serial-all-rss.txt) compared all eight planned single-worker restores with the original files using cmp. Peak process RSS was 7.29 MiB or less. Repeating each nonzero Phi BF16 stream 101 times produced a 2,157,838,336-byte input. Ordinary pack and single-worker restore reproduced every byte at 9.32 MiB peak restore RSS. These are memory and correctness controls. They ran alongside other work and are excluded from the latency results.
+
+The [100 GiB sparse control](serial-scale.txt) packed 409,664 tiles, verified the whole checkpoint with one worker and compared the last eight rows of stream 63. Peak verification RSS was 3.94 MiB. This zero-filled case tests bounds and traversal. It does not measure representative throughput or write a 100 GiB restored file.
+
+All 308 release-mode tests passed including explicit ignored tests. The no-default build, Rust 1.96 all-target check, formatting, Clippy with existing warnings, offline advisory scan, first-use checks, Rust and Python cookbook and 36-profile geometry corpus passed locally. No hosted CI was run.
