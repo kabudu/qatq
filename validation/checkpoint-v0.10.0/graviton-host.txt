@@ -1,0 +1,27 @@
+Sun Dec 27 15:10:37 UTC 2026
+rustc 1.96.0 (ac68faa20 2026-05-25)
+Linux 6.18.65-135.196.amzn2023.aarch64 aarch64
+CPU(s):                                  4
+Core(s) per socket:                      4
+NUMA node0 CPU(s):                       0-3
+cpu3 5201 49 595 7452 390 0 27 0 0 0
+1.62 0.69 0.26 1/219 32123
+COMMAND         %CPU
+systemd          0.4
+kworker/u16:0-k  0.1
+amazon-ssm-agen  0.1
+kthreadd         0.0
+pool_workqueue_  0.0
+kworker/R-rcu_g  0.0
+kworker/R-sync_  0.0
+kworker/R-kvfre  0.0
+kworker/R-slub_  0.0
+Sun Dec 27 15:13:14 UTC 2026
+cpu3 19582 49 1884 7456 403 0 27 0 0 0
+1.40 0.99 0.44 1/223 33173
+1d963b95180db1fb14cc2f5b089e40adf0ec3b74285728521088366c29905998  target/lib092.rlib
+5676f7c961d48d2ee473c0046adb7934c8835430ed704de2d5d50e087e5cce57  target/libprev.rlib
+d855634dd236fab224a052607ba8e2fdab5d5ff9472779408d751f0429b5696c  target/release/libqatq.rlib
+5dfbbb3f2bbefccaa52de0439155384f125c1c98e0d3df04b98577993764cdf3  target/frozen-092
+835c9d9121fca7f64e5f470132ea8e838b6dec61164104a70b11cc6a57d84759  target/frozen-new
+931b402eece7bff0b276cbc28c3f784b3b98802e8c0bc6af421df5e653fe9a55  target/frozen-prev

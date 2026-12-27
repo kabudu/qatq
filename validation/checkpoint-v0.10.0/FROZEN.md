@@ -5,7 +5,7 @@
 - [x] Freeze LP01 and both PX01 layouts for the full and mixed phases.
 - [x] Challenge benchmark bias, malformed inputs and cache bounds with Antigravity Neon.
 - [x] Repeat local checks and record limitations.
-- [ ] Repeat on an otherwise idle, isolated host. Keep the planner opt-in.
+- [x] Repeat on an otherwise idle, isolated host. See [Graviton4 results](GRAVITON.md). Keep the planner opt-in.
 
 ## Reproduction
 
