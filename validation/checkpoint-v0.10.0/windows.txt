@@ -1,0 +1,33 @@
+Positive % = median paired time saved. Full | prefix 8 | offset 37 length 13 | tails 4 / 8 / 16 / 32.
+phi-bf16-CHANGELOG.md adaptive LP01/prior/new 10700100 10646028 10646028 budget headroom 57845
+LP01 -0.8% -27.5% +0.6% +2.5% +6.3% +1.0% -5.2%
+prior grid -2.6% -2.7% -1.8% -4.3% -4.0% +0.9% -3.5%
+Full 4 vs LP01 1 +23.0%
+phi-bf16-README.md adaptive LP01/prior/new 14810368 14804388 14804388 budget headroom 10102
+LP01 -23.0% -23.4% -7.7% +15.6% +4.9% +5.4% -423.1%
+prior grid +3.1% -1.0% -0.1% -7.8% -30.4% +17.5% +5.4%
+Full 4 vs LP01 1 +26.7%
+phi-f16-CHANGELOG.md fixed LP01/prior/new 13352869 13122319 13122319 budget headroom 231629
+LP01 -2.1% +92.0% +11.0% +4.8% +8.1% +12.6% +8.0%
+prior grid -5.2% +0.5% -2.4% -2.8% -1.8% -2.9% -4.0%
+Full 4 vs LP01 1 +40.8%
+phi-f16-README.md adaptive LP01/prior/new 18484728 18220414 18220414 budget headroom 264315
+LP01 -3.4% -40.7% -5.3% +25.6% +23.7% +22.8% -341.9%
+prior grid +5.8% -0.8% +0.6% +0.1% +1.0% +3.6% -1.2%
+Full 4 vs LP01 1 +49.8%
+qwen-bf16-CHANGELOG.md fixed LP01/prior/new 1048856 1067653 1065480 budget headroom -16066
+LP01 -7.3% +85.8% -13.0% -12.7% -14.8% -15.3% -13.3%
+prior grid +2.0% +2.6% -4.0% -2.8% -0.4% -1.6% -1.1%
+Full 4 vs LP01 1 +30.3%
+qwen-bf16-README.md fixed LP01/prior/new 1393597 1419929 1393334 budget headroom 1290
+LP01 -3.3% +85.5% -16.0% +37.4% +35.6% +34.6% -347.4%
+prior grid +7.3% -1.5% +10.1% +33.4% +34.5% +31.3% +10.4%
+Full 4 vs LP01 1 +26.7%
+qwen-f16-CHANGELOG.md adaptive LP01/prior/new 1316475 1301980 1299629 budget headroom 18634
+LP01 +1.5% -83.8% +4.2% -0.8% +0.2% +1.7% +0.1%
+prior grid +5.2% -6.2% -4.3% -4.9% -1.2% -0.8% -2.2%
+Full 4 vs LP01 1 +27.3%
+qwen-f16-README.md adaptive LP01/prior/new 1754732 1733736 1726814 budget headroom 28106
+LP01 +2.8% -83.6% -12.7% +44.1% +43.3% +43.5% -292.8%
+prior grid +0.7% +1.0% -8.5% +32.3% +32.9% +32.9% +0.5%
+Full 4 vs LP01 1 +38.1%

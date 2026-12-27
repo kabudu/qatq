@@ -1,0 +1,3 @@
+plan RSS bytes 32882688 {"baseline_bytes":354981224,"baseline_cost":"1265288751","baseline_selected":false,"budget_bytes":354981224,"candidates":7,"copied_tiles":0,"copied_without_decode":0,"cuts":[8,37,50,3880],"file_bytes":349328216,"max_rows":128,"pin":"ef8e465cb8d1d6efcd443bfa1fe24947c40647d3b15104269ef1037756d78fa4","raw_bytes":512753664,"selected_cost":"1165877904","tiles":2176}
+restore RSS bytes 78184448 verified by cmp below
+Exact full restore

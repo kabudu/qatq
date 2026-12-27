@@ -1,6 +1,6 @@
 //! Preserve legacy output for actual operations. Help is a successful read.
 #[cfg(feature = "checkpoint")]
-const COMMANDS: &str = "compress decompress save restore inspect verify recommend window identity analyze optimize equivalent dictionary checkpoint encode encode-chunked decode fixture completions";
+const COMMANDS: &str = "compress decompress save restore inspect verify recommend window identity analyze optimize equivalent dictionary paged checkpoint encode encode-chunked decode fixture completions";
 #[cfg(not(feature = "checkpoint"))]
 const COMMANDS: &str = "compress decompress encode encode-chunked decode fixture completions";
 
@@ -45,6 +45,7 @@ Choose a strategy
   qatq identity --help
   qatq equivalent --help
   qatq dictionary --help
+  qatq paged --help          Pack, read and edit large KV files
   qatq inspect FILE [--pin PIN]
   qatq checkpoint --help     Histories, archives, proofs and range reads"
     );
@@ -167,6 +168,8 @@ pub(super) fn handle(args: &[String]) -> Result<bool, String> {
         return Ok(false);
     }
     let text = match topics {
+        #[cfg(feature = "checkpoint")]
+        ["paged", ..] => qatq::checkpoint::portable::living::paged::HELP,
         [] => {
             root();
             return Ok(true);

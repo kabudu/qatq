@@ -66,7 +66,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           toolchain: stable
+      - name: Identify native Arm runner
+        run: lscpu
       - name: Test native Arm codec and CLI
+        env:
+          QATQ_TEST_REQUIRE_ARM_SHA2: "1"
         run: cargo test --locked --all-features
 
   portable:
@@ -85,10 +89,14 @@ jobs:
           toolchain: stable
       - run: cargo test --locked --release --lib checkpoint::portable
       - run: cargo test --locked --release --test portable
+      - run: cargo test --locked --release --test paged
       - run: cargo test --locked --release --test checkpoint_cli planner_dictionary_and_atomic_output
       - run: cargo test --locked --release --test checkpoint_cli living_cli
       - run: cargo test --locked --release --test checkpoint_cli guided_cli
       - run: cargo build --locked --release --bin qatq
+      - run: python examples/paged.py target/release/qatq
+      - if: runner.os != 'Windows'
+        run: python3 scripts/check_paged.py target/release/qatq
       - if: runner.os != 'Windows'
         run: python3 scripts/check_first_use.py target/release/qatq
       - run: python scripts/verify_portable_roots.py target/release/qatq

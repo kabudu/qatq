@@ -1,0 +1,28 @@
+Sun Dec 27 15:21:56 UTC 2026
+rustc 1.96.0 (ac68faa20 2026-05-25)
+Linux 6.18.65-135.196.amzn2023.aarch64 aarch64
+CPU(s):                                  4
+Core(s) per socket:                      4
+NUMA node0 CPU(s):                       0-3
+cpu3 9104 63 1252 21155 469 0 5 0 0 0
+1.22 0.82 0.39 1/210 36962
+COMMAND         %CPU
+systemd          0.1
+kthreadd         0.0
+pool_workqueue_  0.0
+kworker/R-rcu_g  0.0
+kworker/R-sync_  0.0
+kworker/R-kvfre  0.0
+kworker/R-slub_  0.0
+kworker/R-netns  0.0
+kworker/R-quota  0.0
+1d963b95180db1fb14cc2f5b089e40adf0ec3b74285728521088366c29905998  target/lib092.rlib
+d855634dd236fab224a052607ba8e2fdab5d5ff9472779408d751f0429b5696c  target/libprev.rlib
+0a23b4f24ec4d38bf313426632c1153e4b446c2f107748fce53abdea01dbebb2  target/release/libqatq.rlib
+5dfbbb3f2bbefccaa52de0439155384f125c1c98e0d3df04b98577993764cdf3  target/frozen-092
+33b6a24d88b6b0fadc74cc9df91de315d435313b2a03cc92bcc41523e6dd8e0f  target/frozen-new
+835c9d9121fca7f64e5f470132ea8e838b6dec61164104a70b11cc6a57d84759  target/frozen-prev
+Sun Dec 27 15:24:31 UTC 2026
+cpu3 23329 63 2526 21163 481 0 5 0 0 0
+1.41 1.03 0.54 1/207 37980
+b9d9a534608bc5214b6650f67c3c2c6d1c0853deaed52406de7d7f6ee28afc4d  HEAD/target/results.jsonl

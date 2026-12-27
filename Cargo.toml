@@ -1,6 +1,6 @@
 [package]
 name = "qatq"
-version = "0.9.2"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.96"
 default-run = "qatq"
@@ -43,6 +43,7 @@ include = [
     "docs/CHECKPOINT_V0_8.md",
     "docs/CHECKPOINT_V0_9.md",
     "docs/WORKLOAD_PLANNING.md",
+    "docs/PAGED.md",
     "docs/oracle/**",
     "docs/CREDITS.md",
     "docs/FIXTURES.md",

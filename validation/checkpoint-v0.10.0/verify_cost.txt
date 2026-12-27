@@ -1,0 +1,15 @@
+{"copied_tiles": 0, "copied_without_decode": 0, "file_bytes": 354981224, "pin": "cc3c235d8879facb30706d7a398a60484f957bd9158287328b2a72c02916be43", "raw_bytes": 512753664, "tiles": 2048}
+{"target/prev": [0.52, 0.5], "target/release/qatq": [0.49, 0.48000000000000004]}
+{"target/prev": [0.52, 0.5], "target/release/qatq": [0.49, 0.48000000000000004]}
+{"target/release/qatq": [0.49, 0.49], "target/prev": [0.5, 0.49]}
+{"target/release/qatq": [0.51, 0.5], "target/prev": [0.51, 0.5]}
+{"target/prev": [0.5, 0.49], "target/release/qatq": [0.49, 0.48000000000000004]}
+{"target/release/qatq": [0.49, 0.48000000000000004], "target/prev": [0.5, 0.49]}
+{"target/prev": [0.5, 0.49], "target/release/qatq": [0.49, 0.48000000000000004]}
+{"target/prev": [0.5, 0.49], "target/release/qatq": [0.49, 0.48000000000000004]}
+{"target/release/qatq": [0.5, 0.5], "target/prev": [0.51, 0.49]}
+{"target/release/qatq": [0.49, 0.48000000000000004], "target/prev": [0.5, 0.49]}
+{"target/release/qatq": [0.49, 0.48000000000000004], "target/prev": [0.51, 0.5]}
+{"target/prev": [0.5, 0.49], "target/release/qatq": [0.5, 0.49]}
+wall seconds prior 0.5 current 0.49 paired % saved Q1/median/Q3 [1.9901960784313748, 2.0000000000000018, 2.4803921568627487]
+CPU seconds prior 0.49 current 0.48000000000000004 paired % saved Q1/median/Q3 [0.0, 2.0408163265306034, 2.530612244897951]

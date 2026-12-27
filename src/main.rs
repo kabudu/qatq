@@ -89,6 +89,8 @@ fn run(_recovery: &mut Option<(String, String)>) -> Result<(), String> {
         Some("encode-chunked") => encode_chunked_command(&args[2..]),
         Some("decode") => decode_command(&args[2..]),
         #[cfg(feature = "checkpoint")]
+        Some("paged") => qatq::checkpoint::portable::living::paged::run(&args[2..]),
+        #[cfg(feature = "checkpoint")]
         Some("checkpoint") => qatq::checkpoint::run_cli(&args[2..]),
         Some("fixture") => fixture_command(&args[2..]),
         _ => {

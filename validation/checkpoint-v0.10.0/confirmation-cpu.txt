@@ -1,0 +1,15 @@
+{"copied_tiles": 0, "copied_without_decode": 0, "file_bytes": 354981224, "pin": "cc3c235d8879facb30706d7a398a60484f957bd9158287328b2a72c02916be43", "raw_bytes": 512753664, "tiles": 2048}
+{"target/prev": [0.73, 0.6299999999999999], "target/release/qatq": [0.62, 0.5800000000000001]}
+{"target/prev": [0.67, 0.6100000000000001], "target/release/qatq": [0.59, 0.5800000000000001]}
+{"target/release/qatq": [0.64, 0.6000000000000001], "target/prev": [0.65, 0.6100000000000001]}
+{"target/release/qatq": [0.65, 0.62], "target/prev": [0.65, 0.6100000000000001]}
+{"target/prev": [0.75, 0.6499999999999999], "target/release/qatq": [1.01, 0.6100000000000001]}
+{"target/release/qatq": [0.76, 0.61], "target/prev": [0.71, 0.63]}
+{"target/prev": [0.73, 0.66], "target/release/qatq": [0.76, 0.64]}
+{"target/prev": [0.63, 0.6100000000000001], "target/release/qatq": [0.67, 0.62]}
+{"target/release/qatq": [0.66, 0.6000000000000001], "target/prev": [0.69, 0.6399999999999999]}
+{"target/release/qatq": [0.65, 0.5900000000000001], "target/prev": [0.62, 0.6000000000000001]}
+{"target/release/qatq": [0.59, 0.5800000000000001], "target/prev": [0.66, 0.6100000000000001]}
+{"target/prev": [0.63, 0.6000000000000001], "target/release/qatq": [0.64, 0.61]}
+wall seconds prior 0.665 current 0.65 paired % saved Q1/median/Q3 [-5.2163338453661, -0.7936507936507908, 5.912384716732536]
+CPU seconds prior 0.6100000000000001 current 0.605 paired % saved Q1/median/Q3 [0.8196721311475474, 3.102453102453101, 5.226986128625469]
