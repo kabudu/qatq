@@ -8,7 +8,7 @@ Use **compress** for a single tensor. Use **save** for a checkpoint with a model
 
 ### Install
 
-[Install QATQ v0.9.2](../README.md#install) and run `qatq --version`. Alternatively, with Rust 1.96 or later, run `cargo install qatq --version 0.9.2 --locked --bin qatq`. The longer v0.8.0 commands below still work. Run examples in a fresh private directory using a POSIX shell and Python 3. A successful `cmp` prints nothing. Use a fresh directory each time. New commands never replace existing output files.
+[Install QATQ v0.10.0](../README.md#install) and run `qatq --version`. Alternatively, with Rust 1.96 or later, run `cargo install qatq --version 0.10.0 --locked --bin qatq`. The longer v0.8.0 commands below still work. Run examples in a fresh private directory using a POSIX shell and Python 3. A successful `cmp` prints nothing. Use a fresh directory each time. New commands never replace existing output files.
 
 ### Your first tensor
 
@@ -64,7 +64,7 @@ cmp kv.raw old.raw
 
 ## How-to guides
 
-Building from source? The [paged checkpoint cookbook](PAGED.md) covers large files, selective reads and editing. PX01 is opt-in and requires the v0.10.0 development build.
+The [paged checkpoint cookbook](PAGED.md) covers large files, selective reads and editing. PX01 is opt-in and requires v0.10.0 or later.
 
 | I want to | Start here |
 |---|---|

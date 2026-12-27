@@ -2,11 +2,15 @@
 
 All notable changes to QATQ are recorded here.
 
-## Unreleased
+## 0.10.0 - 2026-12-27
+
+### Added
 
 - Add opt-in [workload-aware tile planning](docs/PAGED.md#choose-cuts-from-a-workload) for PX01 with a hard file size ceiling and verified replay.
 
 - Add opt-in [paged KV files](docs/PAGED.md) with bounded parallel pack and restore, authenticated windows, ordered gather, slice, splice, patch, repack and index comparison.
+
+- Verify adjacent encoded tiles together on eligible Linux ARM64 CPUs during single-worker PX01 reads. See [measurements and limitations](validation/checkpoint-v0.10.0/PAIRED.md).
 
 ## 0.9.2 - 2026-12-21
 

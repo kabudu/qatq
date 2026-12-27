@@ -1,5 +1,7 @@
 # QATQ v0.10.0 working checklist
 
+See the [final Graviton4 comparison](PAIRED.md) for all eight captures. The release keeps PX01 and planning opt-in.
+
 For workload-aware planning see [planner measurements](PLANNER.md#measurements). See [final measurements](#confirmation-run) for the current 4 KiB tail layout. Earlier results document the design iterations.
 
 - [x] Design review and baseline. Preserve existing formats and commands.
@@ -7,7 +9,7 @@ For workload-aware planning see [planner measurements](PLANNER.md#measurements).
 - [x] Gather, slice, diff, patch, splice and repack. Skip decoding complete reused tiles only with explicit prior verification.
 - [x] Challenge collective and geometry prediction on captures before any promotion.
 - [x] Adversarial tests, matched controls, memory and scale checks, Neon review and fixes.
-- [ ] Promotion gate remains open. Improve one-worker and shifted reads, meet every size budget and confirm on an isolated machine.
+- [ ] Default promotion remains open. Strict no-growth planning still regresses mixed Phi F16 workloads.
 - [x] Runnable cookbook, decision guide and CI. Record limitations before release.
 
 ## Initial design before review

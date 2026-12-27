@@ -1,6 +1,6 @@
 # Work with a large KV checkpoint
 
-The v0.10.0 development CLI adds `qatq paged` for local, immutable model state. This opt-in PX01 format stores each encoded tile once. A full restore walks the tiles in order. A token request jumps directly to the pages covering its rows. You can edit one region without expanding a whole stream.
+The v0.10.0 CLI adds `qatq paged` for local, immutable model state. This opt-in PX01 format stores each encoded tile once. A full restore walks the tiles in order. A token request jumps directly to the pages covering its rows. You can edit one region without expanding a whole stream.
 
 ## Choose a workflow
 
