@@ -459,7 +459,7 @@ fn splice_requires_both_handles_to_opt_into_reuse() {
 #[test]
 fn maximum_index_is_bounded_and_lazy() {
     use qatq::checkpoint::portable::living::paged::Paged;
-    use std::io::Write;
+    use std::io::{Seek, SeekFrom, Write};
     let f = Demo::new();
     let geometry = f.read("geometry");
     let mut root = vec![];
@@ -478,11 +478,12 @@ fn maximum_index_is_bounded_and_lazy() {
     root.extend(b"QATQPX01");
     let path = f.0.join("sparse");
     let mut file = fs::OpenOptions::new()
-        .append(true)
+        .write(true)
         .create_new(true)
         .open(&path)
         .unwrap();
-    file.set_len(pages * page_size).unwrap();
+    // Append-only handles cannot resize files on Windows. The root write extends the file.
+    file.seek(SeekFrom::Start(pages * page_size)).unwrap();
     file.write_all(&root).unwrap();
     drop(file);
     let mut reader = Paged::open(&path, &repin(&root)).unwrap();
