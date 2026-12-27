@@ -151,6 +151,10 @@ mod tests {
     #[test]
     fn compare_every_tail_alignment_and_unequal_suffix() {
         if !std::arch::is_aarch64_feature_detected!("sha2") {
+            assert!(
+                std::env::var_os("QATQ_TEST_REQUIRE_ARM_SHA2").is_none(),
+                "native ARM CI requires SHA2 to exercise paired verification"
+            );
             return;
         }
         let mut data = vec![0; super::super::BLOCK + 32];
