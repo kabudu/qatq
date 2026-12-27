@@ -30,12 +30,18 @@ const LIMIT: u64 = 128 << 30;
 const TRAILER: usize = 12;
 type Hash = [u8; 32];
 
+#[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
+mod paired;
+
 // Domain-separate the four uses without copying the full payload.
 fn commitment(domain: u8, bytes: &[u8]) -> Hash {
+    wrap_digest(domain, tile_digest(bytes))
+}
+fn wrap_digest(domain: u8, digest: Hash) -> Hash {
     let mut message = [0u8; 41];
     message[..8].copy_from_slice(MAGIC);
     message[8] = domain;
-    message[9..].copy_from_slice(&tile_digest(bytes));
+    message[9..].copy_from_slice(&digest);
     tile_digest(&message)
 }
 fn u32_at(b: &[u8]) -> usize {
@@ -449,6 +455,22 @@ mod checked {
             if commitment(b'E', &self.bytes) != self.encoded {
                 return Err("encoded digest mismatch".into());
             }
+            self.validate_frame()
+        }
+
+        #[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
+        pub(super) fn validate_pair(self, other: Self) -> Fallible<[CheckedTile<B>; 2]> {
+            if let Some([a, b]) = paired::digests(&self.bytes, &other.bytes) {
+                if wrap_digest(b'E', a) != self.encoded || wrap_digest(b'E', b) != other.encoded {
+                    return Err("encoded digest mismatch".into());
+                }
+                return Ok([self.validate_frame()?, other.validate_frame()?]);
+            }
+            Ok([self.validate()?, other.validate()?])
+        }
+
+        // Private to this module. Only call after authenticating the exact bytes.
+        fn validate_frame(self) -> Fallible<CheckedTile<B>> {
             if !self.len.is_multiple_of(2) {
                 return Err("invalid 16-bit tile length".into());
             }
@@ -806,22 +828,38 @@ impl Paged {
             read_at(&mut self.file, start, &mut input[..size])?;
             let stride = self.shape.stride;
             self.parse_table(page, &input[..table_len], &mut records)?;
-            for r in &records {
+            let tile = |r: &Record| {
                 let pos = (r.offset - start) as usize;
-                let len = (r.rows.end - r.rows.start) as usize * stride;
+                Tile {
+                    bytes: &input[pos..pos + r.len],
+                    len: (r.rows.end - r.rows.start) as usize * stride,
+                    raw: r.raw,
+                    encoded: r.encoded,
+                }
+            };
+            let mut decode = |item: CheckedTile<&[u8]>| -> Fallible<()> {
+                let len = item.len();
                 if used + len > batch.len() {
                     emit(&batch[..used])?;
                     used = 0;
                 }
-                Tile {
-                    bytes: &input[pos..pos + r.len],
-                    len,
-                    raw: r.raw,
-                    encoded: r.encoded,
-                }
-                .validate()?
-                .decode_private(&mut planes, &mut batch[used..used + len])?;
+                item.decode_private(&mut planes, &mut batch[used..used + len])?;
                 used += len;
+                Ok(())
+            };
+            let remaining = records.as_slice();
+            #[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
+            let remaining = {
+                let (pairs, tail) = remaining.as_chunks::<2>();
+                for [a, b] in pairs {
+                    for item in tile(a).validate_pair(tile(b))? {
+                        decode(item)?;
+                    }
+                }
+                tail
+            };
+            for r in remaining {
+                decode(tile(r).validate()?)?;
             }
             start = self.pages[page].end;
         }
